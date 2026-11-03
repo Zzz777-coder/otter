@@ -21,8 +21,15 @@
 - 读路径误指向 `root/candidates/`,候选实际落在 `.otter/skill-learning/candidates/`(兄弟目录),旧路径恒空;字段也按真实簇挖掘形态对齐(`proposed_name`、`procedure` 数组等),不再引用已不存在的 `run_id`。
 - 属"空对空"缺陷:直到真机蒸馏出第一个候选才暴露。
 
-### 4. 测试
-- Python 相关 47 项用例复跑通过(技能学习/技能注入/MCP/prompt/RAG 五组)。
+### 4. 检索链路:query 改写(multi-query)落地 + 修向量索引静默失效
+- **数字依据**(10-28 入库,非本周新增;本轮据此做产品化落地):CmedqaRetrieval 60 查询/600 段,走生产 `doc_hybrid_search` 全链路,Recall@5 词法 3.1% → 混合 47.0% → 加本地精排 48.7%,MRR 0.567 → 0.572,本地 CPU 耗时 23s → 567s。19 条正例本就不在 3×limit 候选池 → **瓶颈在召回侧,精排救不了**,故精排默认关、钱花在召回。
+- **检索前 LLM 改写**:新增 `build_rewrite_fn_from_env()`(`OTTER_QUERY_REWRITE_*`,base/key 缺省回退主模型配置,未配即直通)与 `REWRITE_PROMPT`(2~4 个变体:近义、中英互补、补隐含限定词;禁改意图、禁编造实体)。原查询 + 变体各成一路 FTS/KNN,RRF 融合;变体**批量一次 embed**,远程请求数不随变体数增长;rerank 仍用原查询——变体只扩召回面,不污染精排。doc_search 与 memory_search 双入口同时接入,共用一套配置。
+- **顺带修一处静默降级**:`EmbeddingClient.embed` 改分批(32)+ timeout 60→120s。此前整批一次请求,几百片的文档在本地 Ollama bge-m3 上 60s 内算不完必超时,异常又被上层降级吞掉 → 向量列零写入、检索悄悄退回纯词法,生产上几乎无法察觉。
+- **退化保证**:未配置或改写抛错 → 变体表退化为 `[原查询]`,测试断言新旧结果**逐位一致**。
+- 涉及:`otter/rag.py`、`otter/prompts.py`、`otter/memory_runtime.py`、`.env.example`;`tests/test_rag.py` 新增 151 行(变体去重与硬上限、词法召回的"不改写就召不回"对照、批量单调用、失败退化逐位一致、env 回退口径)。
+
+### 5. 测试
+- 技能学习/技能注入/MCP/prompt/RAG 五组复跑 **47 passed**(其中 RAG 18 项,含上述改写新增用例)。
 - 覆盖缺口已识别:①`review_skill_candidate` 无 Python 单测;②前端按钮点击 → pywebview API 这一环不进桩,目前靠真机 e2e。
 
 ## 二、下步计划
