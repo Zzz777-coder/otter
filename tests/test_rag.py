@@ -292,3 +292,154 @@ def test_rerank_client_env_config(monkeypatch):
     monkeypatch.setenv("OTTER_RERANK_API_KEY", "sk-rerank")
     c2 = build_rerank_client_from_env()
     assert "jina" in c2._base and c2._key == "sk-rerank"
+
+
+# ── Query 变体扩展(2026-10-28:检索前 LLM 改写,multi-query expansion)──
+
+def test_rewrite_query_variants_and_fallback():
+    """变体拼装单元验收:原查询恒第一路;去空/去重/截断;异常与未注入直通。"""
+    from otter.rag import rewrite_query
+
+    assert asyncio.run(rewrite_query("物料计划")) == ["物料计划"]  # 未注入 → 直通
+
+    async def fake(q):
+        return ["轴承温度 停机", "设备润滑", "  ", "轴承温度 停机", 42, "设备保养"]
+
+    out = asyncio.run(rewrite_query("机器有异响", fake))
+    assert out == ["机器有异响", "轴承温度 停机", "设备润滑", "设备保养"]  # 去空/去重/滤非str
+
+    async def many(q):
+        return [f"变体{i}" for i in range(10)]
+
+    assert len(asyncio.run(rewrite_query("q", many))) == 5  # 硬上限(原查询+4)
+
+    async def boom(q):
+        raise RuntimeError("rewrite endpoint 503")
+
+    assert asyncio.run(rewrite_query("q", boom)) == ["q"]  # 异常 → 原查询兜底
+
+    called = {"n": 0}
+
+    async def spy(q):
+        called["n"] += 1
+        return ["x"]
+
+    assert asyncio.run(rewrite_query("   ", spy)) == ["   "]  # 原样直通(不可检索)
+    # ↑ 空白查询(不可检索)直通,fn 不被调用(不为其花远程调用)
+    assert called["n"] == 0
+
+
+def test_multi_query_unlocks_lexical_recall(tmp_path: Path, monkeypatch):
+    """核心价值验收:无 embed 纯词法下,原查询与语料零词面交集(FTS5 必空),
+    LLM 变体改写解锁词法召回——这正是 query 预处理要解决的问题。"""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "plan.md").write_text(
+        "设备保养规范:轴承温度超过八十度要停机检查,每月润滑一次。\n", encoding="utf-8")
+
+    query = "机器有异响怎么办"  # 整串 trigram 与语料无交集 → 词法必空
+    plain = asyncio.run(doc_hybrid_search(tmp_path, query, limit=3))
+    assert plain == []  # 前提成立:不改写则纯词法召不回
+
+    async def fake_rewrite(q):
+        return ["轴承温度 停机检查", "设备润滑 保养"]
+
+    hits = asyncio.run(doc_hybrid_search(tmp_path, query, limit=3,
+                                         rewrite_fn=fake_rewrite))
+    assert hits and "plan.md" in hits[0].key  # 变体词面命中,词法路救回
+
+
+def test_multi_query_embed_batched_single_call(tmp_path: Path, monkeypatch):
+    """远程调用红线:多变体 embed 必须批量一次调用——调用次数与变体数无关,
+    只是单次输入条数增加(N 条输入 ≠ N 次请求)。"""
+    monkeypatch.chdir(tmp_path)
+    from otter.memory import FileMemoryStore
+    from otter.rag import backfill_memory_embeddings
+
+    store = FileMemoryStore(tmp_path / "memory")
+    store.create("苹果与维生素", "苹果富含维C", "用户每天吃一个苹果补充维生素。")
+    store.create("出行", "地铁通勤", "用户偏好地铁通勤。")
+
+    calls: list[int] = []
+
+    async def counting_embed(texts):
+        calls.append(len(texts))
+        return _semantic_embed(texts)
+
+    asyncio.run(backfill_memory_embeddings(store, embed_fn=counting_embed))
+    calls.clear()  # 只观察查询侧
+
+    asyncio.run(memory_hybrid_search(store, "哪种水果营养好",
+                                     embed_fn=counting_embed))
+    assert calls == [1]  # 对照:单查询 = 1 次调用 1 条输入
+
+    async def fake_rewrite(q):
+        return ["维生素 水果", "苹果 营养"]
+
+    calls.clear()  # 只观察多变体这一次查询
+    asyncio.run(memory_hybrid_search(store, "哪种水果营养好",
+                                     embed_fn=counting_embed,
+                                     rewrite_fn=fake_rewrite))
+    assert calls == [3]  # 3 路变体仍恰好 1 次调用,输入 3 条(批量)
+
+
+def test_memory_multi_query_fusion(tmp_path: Path, monkeypatch):
+    """memory 路同型验收:口语查询与条目零词面交集,变体经 bm25 路召回。
+    (memory.search 只留 ≥3 字 token,变体词按此设计)"""
+    monkeypatch.chdir(tmp_path)
+    from otter.memory import FileMemoryStore
+
+    store = FileMemoryStore(tmp_path / "memory")
+    target = store.create("出行习惯", "每天坐地铁通勤,避开早高峰",
+                          "用户偏好地铁通勤,工作日 8 点前出门可避开早高峰。")
+    store.create("项目约束", "发布会物料必须提前三天冻结", "物料清单需负责人会签。")
+
+    query = "上班路上太挤了"  # 与目标条目无公共 trigram → 词法必空
+    assert store.search(query, limit=3) == []  # 前提成立
+
+    async def fake_rewrite(q):
+        return ["地铁通勤 早高峰"]  # 两 token 均 ≥3 字,走 OR trigram
+
+    hits = asyncio.run(memory_hybrid_search(store, query, limit=3,
+                                            rewrite_fn=fake_rewrite))
+    assert any(e.mid == target.mid for e in hits)  # 变体词法路召回目标
+
+
+def test_rewrite_failure_degrades_identical(tmp_path: Path, monkeypatch):
+    """降级等价验收:改写失败(异常)与未注入改写,检索结果完全一致。"""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "a.md").write_text("物料计划与供应链需求评审。\n", encoding="utf-8")
+    (tmp_path / "b.md").write_text("库存周转与安全库存水位。\n", encoding="utf-8")
+
+    async def boom(q):
+        raise RuntimeError("rewrite endpoint timeout")
+
+    plain = asyncio.run(doc_hybrid_search(tmp_path, "物料计划", limit=3))
+    degraded = asyncio.run(doc_hybrid_search(tmp_path, "物料计划", limit=3,
+                                             rewrite_fn=boom))
+    assert plain and degraded  # 两边都正常返回
+    assert [h.key for h in degraded] == [h.key for h in plain]  # 且逐位一致
+
+
+def test_rewrite_fn_env_config(monkeypatch):
+    """改写器环境配置(对齐 embed/rerank):未配→None;缺省回退主配置;
+    独立 QUERY_REWRITE 配置优先。"""
+    from otter.rag import build_rewrite_fn_from_env
+
+    for k in ("OTTER_QUERY_REWRITE_MODEL", "OTTER_QUERY_REWRITE_BASE_URL",
+              "OTTER_QUERY_REWRITE_API_KEY", "OTTER_BASE_URL", "OTTER_API_KEY"):
+        monkeypatch.delenv(k, raising=False)
+    assert build_rewrite_fn_from_env() is None  # 未配置=改写关闭(直通)
+
+    # 只配模型:base/key 回退主配置(改写是 chat 调用,与主模型同厂商是常态)
+    monkeypatch.setenv("OTTER_QUERY_REWRITE_MODEL", "deepseek-chat")
+    monkeypatch.setenv("OTTER_BASE_URL", "https://api.deepseek.com/v1")
+    monkeypatch.setenv("OTTER_API_KEY", "sk-main")
+    fn = build_rewrite_fn_from_env()
+    assert fn is not None and fn._model == "deepseek-chat"
+    assert "deepseek" in fn._base and fn._key == "sk-main"
+
+    # 独立 QUERY_REWRITE 配置优先于回退
+    monkeypatch.setenv("OTTER_QUERY_REWRITE_BASE_URL", "https://api.siliconflow.cn/v1")
+    monkeypatch.setenv("OTTER_QUERY_REWRITE_API_KEY", "sk-rw")
+    fn2 = build_rewrite_fn_from_env()
+    assert "siliconflow" in fn2._base and fn2._key == "sk-rw"

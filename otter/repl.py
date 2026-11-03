@@ -158,7 +158,7 @@ async def _dispatch(loop: AgentLoop, store, history: list[Message], state: Summa
         )
         # v0.4(2026-09-24):Skill Learning 升级为簇挖掘批处理(skill_learning )——
         # 每 Run 即时蒸馏(maybe_distill)退役;Completed Task 凑满一批
-        # (OTTER_SKILL_BATCH,默认 20)才触发挖掘,走反思级便宜模型角色;
+        # (OTTER_SKILL_BATCH,默认 3)才触发挖掘,走反思级便宜模型角色;
         # 失败静默不影响主结果(隔离取向)
         if result is not None and result.ok and loop.adapter is not None:
             try:
@@ -325,6 +325,15 @@ async def run_repl(loop: AgentLoop, store, max_steps: int) -> None:
             parts = prompt.split()
             if len(parts) >= 2 and parts[1] == "cand":
                 console.print(list_candidates())
+            elif len(parts) >= 2 and parts[1] == "batch":
+                # 2026-11-02 热切换挖掘门槛(用户:20 太重,同类 3 次即问归档);
+                # 语义见 skill_learning.set_batch_size:运行时生效不落盘
+                from otter.skill_learning import _batch_size, set_batch_size
+                if len(parts) >= 3 and parts[2].isdigit() and int(parts[2]) >= 2:
+                    console.print(set_batch_size(int(parts[2])))
+                else:
+                    console.print(f"当前挖掘门槛:{_batch_size()}"
+                                  f"(/skill batch <N> 切换,N≥2)")
             elif len(parts) >= 3 and parts[1] == "accept":
                 console.print(accept_candidate(int(parts[2][3:]))
                               if parts[2].startswith("run") else review(parts[2], accept=True))

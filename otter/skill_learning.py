@@ -5,7 +5,7 @@
 2. ProcedureDistiller:按簇深挖执行证据(Task.run_ids → 事件流压缩摘要),
    对照现有 Skill Catalog 与 pending 候选判 CREATE/UPDATE/NONE;
    CREATE 且与现有技能疑似同族时二次仲裁防重复。
-触发:watermark 批处理——累计 N 个(OTTER_SKILL_BATCH,默认 20)新 Completed Task
+触发:watermark 批处理——累计 N 个(OTTER_SKILL_BATCH,默认 3)新 Completed Task
 才触发一次(at-least-once:inflight batch 持久化,失败下次重试)。
 Human Gate:候选永远不自动生效;accept 才写正式 SKILL.md。
 
@@ -456,9 +456,23 @@ async def distill_cluster(adapter, cluster: TaskPatternCluster, tasks_by_id: dic
 
 def _batch_size() -> int:
     try:
-        return max(2, int(os.environ.get("OTTER_SKILL_BATCH", "20")))
+        return max(2, int(os.environ.get("OTTER_SKILL_BATCH", "3")))
     except ValueError:
-        return 20
+        return 3
+
+
+def set_batch_size(n: int) -> str:
+    """2026-11-02 chat 内热切换挖掘门槛(/skill batch N,CLI 与 GUI chat 共用)。
+
+    为什么能热切:_batch_size 每批挖掘现读环境变量,改进程内 env 即下一批
+    生效,无需重启进程;为什么不落盘:聊天里敲个数字不该悄悄改持久配置,
+    重启回落 ~/.otter/.env 的值——运行时实验与持久默认分离。
+    背景:曾有默认 20,对个人助手节奏太重(攒不满、反馈环慢);2026-11-02
+    用户定版默认 3——每 3 个 Completed Task 归纳一次,阈值本身仍是
+    吞吐/成本/模式可信度的权衡,故保留可调。"""
+    os.environ["OTTER_SKILL_BATCH"] = str(n)
+    return (f"挖掘门槛已切换为 {n}(运行时生效,不落盘;"
+            f"重启回落 ~/.otter/.env 配置值)")
 
 
 async def maybe_run_mining(adapter, task_store, events_store, skills_root: Path | None = None) -> str:

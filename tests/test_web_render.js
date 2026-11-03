@@ -269,6 +269,52 @@ check("旧形态(无 summary)退回提示行,不建卡",
       threadEl.children.filter((c) => c._cl.has("compact-card")).length === 1
       && plogMetas() === beforeCC + 1);
 
+// 8c3. 挖掘提示卡(2026-11-03 用户需求:回复完自动提示"是否形成 skill?"就地审阅):
+//      SKILL_DISTILLED 带 candidates → chat 流插审阅卡(名称/描述/两按钮,默认展开);
+//      旧形态(仅 note)→ 退回一行提示。按钮点击链路(调 pywebview 审阅 API)不进桩,
+//      由后端 review() 测试与真机 e2e 覆盖
+otterUI2.onEvent({ type: "SKILL_DISTILLED",
+  note: "(Skill Learning:新候选 create:batch-file-operations)",
+  candidates: [{ id: "abc123def456", name: "batch-file-operations", action: "create",
+                 description: "批量文件操作的通用流程", source_count: 3 }] });
+const dcard = threadEl.children.find((c) => c._cl.has("compact-card")
+  && textOf(c).includes("监测到重复任务模式"));
+check("SKILL_DISTILLED 渲染审阅卡(默认展开)", dcard !== undefined
+      && dcard._cl.has("open"));
+check("卡含候选名/描述/源任务数与两按钮", !!dcard
+      && textOf(dcard).includes("batch-file-operations")
+      && textOf(dcard).includes("批量文件操作的通用流程")
+      && textOf(dcard).includes("3 个同类任务")
+      && textOf(dcard).includes("✓ 形成 skill")
+      && textOf(dcard).includes("✗ 跳过"));
+// 旧形态走 meta("ok")(mountAboveThinking 直挂 thread,非 proc-log),按 thread 内 meta 块计数
+const beforeSD = threadEl.children.filter((c) => c._cl.has("meta")).length;
+otterUI2.onEvent({ type: "SKILL_DISTILLED", note: "(Skill Learning:有候选)" });
+check("SKILL_DISTILLED 旧形态(无候选清单)退回提示行",
+      threadEl.children.filter((c) => c._cl.has("meta")).length === beforeSD + 1
+      && threadEl.children.some((c) => c._cl.has("meta")
+        && String(c.textContent).includes("Skill Learning")));
+
+// 8c4. 熔断归档卡(2026-11-03:预算硬停后端自动归档+推送,前端展示归档路径与
+//      README 现场摘要):含 Run 号/token 用量/路径/摘要;缺 readme(旧形态)不炸
+otterUI2.onEvent({ type: "RUN_BUDGET_ARCHIVED", run_id: 61,
+  path: ".otter/incidents/run-61", usage_in: 12566, usage_out: 972,
+  readme: "# 事故包 · Run #61\n- Run 状态:failed · stop_reason:run_budget_exceeded\n\n## 事件时间线\nMODEL_STARTED · step=1\nRUN_BUDGET_EXCEEDED" });
+const bcard = threadEl.children.find((c) => c._cl.has("compact-card")
+  && textOf(c).includes("预算熔断"));
+check("RUN_BUDGET_ARCHIVED 渲染熔断归档卡(默认展开)", bcard !== undefined
+      && bcard._cl.has("open"));
+check("卡含 Run 号/用量/归档路径与现场摘要", !!bcard
+      && textOf(bcard).includes("Run #61")
+      && textOf(bcard).includes("12566in")
+      && textOf(bcard).includes("run-61")
+      && textOf(bcard).includes("RUN_BUDGET_EXCEEDED"));
+// 缺 readme 字段(旧形态):卡仍渲染,meta 行有路径,不炸
+otterUI2.onEvent({ type: "RUN_BUDGET_ARCHIVED", run_id: 62, path: ".otter/incidents/run-62" });
+check("缺 readme 不炸,Run 号与路径仍在",
+      threadEl.children.some((c) => c._cl.has("compact-card")
+        && textOf(c).includes("Run #62") && textOf(c).includes("run-62")));
+
 // 8d. 悬空 thinkingEl 自愈(#43):onHistory 清屏(innerHTML="")后事件照常渲染
 otterUI2.onHistory([]);
 check("#43 onHistory 清屏后 thread 空", threadEl.children.length === 0);
@@ -492,17 +538,20 @@ check("面板行含预览/打开按钮", artRows[0] && artRows[0].querySelectorA
     confirmed: [{ name: "otter-triage", description: "三步诊断法",
                    created_from: "manual(事故蒸馏)", created: "2026-10-26",
                    body: "# 三步诊断法\n\n1. 查事件库" }],
-    candidates: [{ run_id: 9, name: "cand-x", description: "候选描述",
-                   procedure: "步骤内容", created: "2026-10-26" }],
+    // 2026-11-03 对齐簇挖掘候选字段(id/action/status;就地审阅按钮仅 pending 出)
+    candidates: [{ id: "abc123def456", action: "create", status: "pending",
+                   name: "cand-x", description: "候选描述",
+                   procedure: "步骤内容", created: "2026-11-03" }],
   }, "");
   check("技能页转正区条目(name/描述/来源/正文)", skillListEl.children.length === 1
     && skillListEl.children[0].children[0].textContent === "otter-triage"
     && skillListEl.children[0].children[1].textContent === "三步诊断法"
     && skillListEl.children[0].children[2].textContent.includes("事故蒸馏"));
   check("技能页正文进结构(markdown 渲染)", skillListEl.children[0].children.length === 4);
-  check("技能页候选区条目+run 标识+描边类", skillCandEl.children.length === 1
+  check("技能页候选区条目+状态标识+审阅按钮+描边类", skillCandEl.children.length === 1
     && skillCandEl.children[0].children[0].textContent === "cand-x"
-    && skillCandEl.children[0].children[2].textContent.includes("run9")
+    && skillCandEl.children[0].children[2].textContent.includes("pending")  // 2026-11-03:run_id→action/status
+    && textOf(skillCandEl.children[0].children[2]).includes("✓ 转正")  // 按钮是子节点,桩 textContent 不聚合须经 textOf
     && skillCandEl.children[0]._cl.has("skill-cand"));
   renderSkills({
     confirmed: [{ name: "otter-triage", description: "三步诊断法",

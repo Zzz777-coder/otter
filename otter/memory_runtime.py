@@ -46,10 +46,14 @@ def build_memory_tools(root: Path | None = None):
         async def run(self, args):
             # 2026-09-29 P5:词法(FTS5)∪ 向量(KNN)RRF 融合;未配置 Embedding
             # 或向量分支失败时自动回纯词法(memory_hybrid_search 内部降级)
-            from otter.rag import build_embed_client_from_env, memory_hybrid_search
+            # 2026-10-28 query 预处理:注入 LLM 变体改写,未配置
+            # OTTER_QUERY_REWRITE_MODEL 时 memory_hybrid_search 内部直通
+            from otter.rag import (build_embed_client_from_env,
+                                   build_rewrite_fn_from_env, memory_hybrid_search)
 
             hits = await memory_hybrid_search(store, str(args.get("query", "")),
-                                              embed_client=build_embed_client_from_env())
+                                              embed_client=build_embed_client_from_env(),
+                                              rewrite_fn=build_rewrite_fn_from_env())
             if not hits:
                 return "[otter] 无相关记忆"
             return "\n".join(f"{e.mid} {e.title}:{e.summary}" for e in hits)

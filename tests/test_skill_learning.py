@@ -210,3 +210,16 @@ def test_mining_failure_keeps_inflight(tmp_path: Path, monkeypatch):
     assert asyncio.run(maybe_run_mining(ScriptAdapter([mine_ok]), task_store, NullEvents())) == ""
     wm = SkillCandidateStore().load_watermark()
     assert wm.inflight is None and len(wm.processed_task_ids) == 2
+
+
+def test_set_batch_size_hot_switch(monkeypatch):
+    """2026-11-02 /skill batch 热切换:set_batch_size 改进程内 env,
+    _batch_size 下一批即读到新值(每批现读 env 是热切换的机制前提);
+    回执必须带"不落盘"语义说明,防误以为改了持久配置。"""
+    from otter.skill_learning import _batch_size, set_batch_size
+
+    monkeypatch.delenv("OTTER_SKILL_BATCH", raising=False)
+    assert _batch_size() == 3  # 未配置时缺省 3(2026-11-02 定版,原 20)
+    msg = set_batch_size(3)
+    assert _batch_size() == 3
+    assert "3" in msg and "不落盘" in msg

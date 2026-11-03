@@ -16,11 +16,17 @@ text-embedding-3-small);未配置时向量分支整体关闭(纯词法检索,行
 接入 OpenAI 兼容生态 /rerank 端点(Jina/Cohere/硅基流动 bge-reranker 系,
 OTTER_RERANK_* 环境变量);未配置或失败时静默保持 RRF 序——粗排保可用,
 精排锦上添花,检索管线任何一环都不为增值能力牺牲可用性。
+
+2026-10-28 query 预处理:检索前可选 LLM 查询变体改写(multi-query expansion,
+OTTER_QUERY_REWRITE_MODEL 配置)——原查询 + 2-4 个检索友好变体,每变体各跑
+词法+向量召回后 RRF 融合。变体只扩召回面:embed 批量一次调用,远程请求数
+不随变体数增长;未配置或改写失败时变体表退化为 [原查询],行为与之前完全一致。
 """
 
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 import sqlite3
 from dataclasses import dataclass
@@ -95,15 +101,24 @@ class EmbeddingClient:
         self._key = api_key
         self.model = model
 
-    async def embed(self, texts: list[str]) -> list[list[float]]:
+    async def embed(self, texts: list[str], batch: int = 32) -> list[list[float]]:
         if not texts:
             return []
         from openai import AsyncOpenAI
 
-        client = AsyncOpenAI(base_url=self._base, api_key=self._key, timeout=60)
+        # 2026-10-28 修:分批请求 + timeout 放宽。此前整批一次请求,几百段
+        # 分片时本地推理(Ollama bge-m3)60s 内算不完必超时,异常被上层静默
+        # 降级吞掉 → 向量列零写入、检索悄悄退化为纯词法(生产中难以察觉)。
+        # 分批既避开单请求超时,也让进度可感知;批间串行保守并行度。
+        client = AsyncOpenAI(base_url=self._base, api_key=self._key, timeout=120)
         try:
-            resp = await client.embeddings.create(model=self.model, input=texts)
-            return [d.embedding for d in sorted(resp.data, key=lambda d: d.index)]
+            out: list[list[float]] = []
+            for i in range(0, len(texts), batch):
+                resp = await client.embeddings.create(
+                    model=self.model, input=texts[i:i + batch])
+                out.extend(d.embedding
+                           for d in sorted(resp.data, key=lambda d: d.index))
+            return out
         finally:
             await client.close()
 
@@ -182,6 +197,52 @@ def build_rerank_client_from_env() -> RerankClient | None:
     if not (base and key):
         return None
     return RerankClient(base, key, model)
+
+
+# ── 查询变体改写(2026-10-28 query 预处理:LLM 检索前改写)──────────────
+
+def build_rewrite_fn_from_env() -> Callable[[str], Any] | None:
+    """2026-10-28 query 预处理:构造 LLM 查询改写函数;未配置模型名 → None(直通)。
+
+    形态与 embed_fn/rerank_fn 同构(可注入 async 函数,测试与生产同一代码路径),
+    但不建独立 Client 类:改写只是一次普通 chat completion,build_adapter 出口
+    已完整抽象(且白得 RetryingAdapter 重试),再包一层是重复抽象。
+    回退链与 rerank 不同:改写是 chat 调用,与主模型同厂商是常态,base/key
+    缺省回退 OTTER_BASE_URL/OTTER_API_KEY 而非 EMBED 配置。
+    """
+    import os
+
+    model = os.environ.get("OTTER_QUERY_REWRITE_MODEL", "")
+    if not model:
+        return None
+    base = (os.environ.get("OTTER_QUERY_REWRITE_BASE_URL")
+            or os.environ.get("OTTER_BASE_URL", ""))
+    key = (os.environ.get("OTTER_QUERY_REWRITE_API_KEY")
+           or os.environ.get("OTTER_API_KEY", ""))
+    if not (base and key):
+        return None
+    from otter.models import build_adapter  # 惰性导入:rag 层不加重导入期依赖
+    from otter.models.types import Message
+    from otter.prompts import REWRITE_PROMPT
+
+    adapter = build_adapter(base, key, model)
+
+    async def rewrite(query: str) -> list[str]:
+        # 一发式模板(对齐 run_reflection/maybe_distill):prompt+载荷 → 剥围栏 → json.loads
+        resp = await adapter.complete_stream(
+            [Message(role="user",
+                     content=REWRITE_PROMPT + f"\n\n[查询]{query[:1000]}")],
+            tools=None)
+        text = (resp.content or "").strip().removeprefix("```json") \
+            .removeprefix("```").removesuffix("```").strip()
+        data = json.loads(text)
+        if isinstance(data, dict):  # 约定 {"variants": [...]};裸数组也兼容(模型可能不听话)
+            data = data.get("variants", [])
+        return [v for v in data if isinstance(v, str)]
+
+    # 测试可观测属性(env 回退测试断言,对齐 embed/rerank 的 c.model/_key 断言口径)
+    rewrite._model, rewrite._base, rewrite._key = model, base, key
+    return rewrite
 
 
 # ── 向量索引(sqlite-vec)────────────────────────────────────────────
@@ -437,6 +498,33 @@ async def rerank_hits(query: str, hits: list[RagHit], limit: int,
     return ranked[:limit]
 
 
+MAX_QUERY_VARIANTS = 5  # 2026-10-28:原查询 + 最多 4 个变体,防 LLM 输出失控
+
+
+async def rewrite_query(query: str,
+                        rewrite_fn: Callable[[str], Any] | None = None) -> list[str]:
+    """2026-10-28 query 预处理:注入 rewrite_fn 时 LLM 生成检索变体,返回 [原查询]+变体。
+
+    降级取向与 rerank_hits 一致:未注入/抛异常/空查询 → [原查询],行为与之前
+    完全一致;去空/去重/硬上限等规整在此完成,fn 只管生成(约定返回 list[str])。
+    """
+    if rewrite_fn is None or not query.strip():
+        return [query]
+    try:
+        variants = await rewrite_fn(query)
+        variants = [v.strip() for v in variants if isinstance(v, str) and v.strip()]
+    except Exception:
+        return [query]
+    out, seen = [query], {query.strip().lower()}
+    for v in variants:  # 原查询永远第一路;变体按序附后
+        if len(out) >= MAX_QUERY_VARIANTS:
+            break
+        if v.lower() not in seen:
+            out.append(v)
+            seen.add(v.lower())
+    return out
+
+
 # ── 场景一:Ordinary 记忆混合检索(memory_search 的向量增强)──────────
 
 _MEMORY_INDEX: dict[Path, RagIndex] = {}  # 每记忆目录一个索引(进程内复用连接)
@@ -499,7 +587,8 @@ async def backfill_memory_embeddings(store, embed_client: EmbeddingClient | None
 
 async def memory_hybrid_search(store, query: str, limit: int = 5,
                                embed_client: EmbeddingClient | None = None,
-                               embed_fn: Callable[[list[str]], Any] | None = None
+                               embed_fn: Callable[[list[str]], Any] | None = None,
+                               rewrite_fn: Callable[[str], Any] | None = None
                                ) -> list:
     """记忆混合检索:FTS5(现有 store.search)∪ 向量(KNN),RRF 融合。
 
@@ -508,28 +597,34 @@ async def memory_hybrid_search(store, query: str, limit: int = 5,
     惰性对账作兜底——后台未完成/失败时首次查询现场补,Embedding 失败静默
     降级为纯词法结果(检索可用性优先,不为向量分支付中断代价)。
     返回 MemoryEntry 列表(融合排序),兼容 FileMemoryStore.search 调用方。
+    2026-10-28 query 预处理:加 rewrite_fn——变体各成一路词法/向量召回统一
+    rrf_fuse(单变体时 RRF 序与原序等价,旧配置组合行为不变;原"未配 embed
+    早退"分支随之统一进融合,embed 失败但改写开启时多变体词法路仍能融合)。
     """
     entries = store.list_active()
     by_mid = {e.mid: e for e in entries}
-    fts_hits = store.search(query, limit=limit)  # 现有词法召回(已按 bm25 排序)
+    variants = await rewrite_query(query, rewrite_fn)  # 2026-10-28 变体;未注入=[query]
+    all_fts = [store.search(v, limit=limit) for v in variants]  # 每变体一路 bm25(本地)
 
-    if embed_client is None and embed_fn is None:
-        return fts_hits  # 未配置 Embedding:行为与之前完全一致(纯词法)
+    vec_rankings: list[list[RagHit]] = []
+    if embed_client is not None or embed_fn is not None:
+        async def embed(texts: list[str]) -> list[list[float]]:
+            return await (embed_fn(texts) if embed_fn is not None
+                          else embed_client.embed(texts))  # type: ignore[union-attr]
 
-    async def embed(texts: list[str]) -> list[list[float]]:
-        return await (embed_fn(texts) if embed_fn is not None
-                      else embed_client.embed(texts))  # type: ignore[union-attr]
+        try:
+            index = await _memory_reconcile_vectors(store, entries, embed)
+            qvecs = await embed(variants)  # 批量一次:N 条输入 ≠ N 次远程调用
+            for qv in qvecs:
+                vec_rankings.append([RagHit(key=h.source)
+                                     for h in index.knn(qv, k=limit)
+                                     if h.source in by_mid])
+        except Exception:
+            vec_rankings = []  # Embedding/向量分支任何失败:静默回纯词法(降级取向)
 
-    vec_as_mids: list[str] = []
-    try:
-        index = await _memory_reconcile_vectors(store, entries, embed)
-        qvec = (await embed([query]))[0]
-        vec_as_mids = [h.source for h in index.knn(qvec, k=limit) if h.source in by_mid]
-    except Exception:
-        return fts_hits  # Embedding/向量分支任何失败:静默回纯词法(降级取向)
-
-    fused = rrf_fuse([RagHit(key=e.mid) for e in fts_hits],
-                     [RagHit(key=m) for m in vec_as_mids])
+    # 单路 rrf_fuse 序与原序等价(score 随 rank 单调递减)→ 行为与旧版一致
+    fused = rrf_fuse(*[[RagHit(key=e.mid) for e in hits] for hits in all_fts],
+                     *vec_rankings)
     return [by_mid[h.key] for h in fused if h.key in by_mid][:limit]
 
 
@@ -542,7 +637,8 @@ _DOC_INDEX: dict[Path, RagIndex] = {}  # 每文档根一个索引(进程内复�
 async def doc_hybrid_search(root: Path, query: str, limit: int = 5,
                             embed_client: EmbeddingClient | None = None,
                             embed_fn: Callable[[list[str]], Any] | None = None,
-                            rerank_fn: Callable[[str, list[str]], Any] | None = None
+                            rerank_fn: Callable[[str, list[str]], Any] | None = None,
+                            rewrite_fn: Callable[[str], Any] | None = None
                             ) -> list[RagHit]:
     """文档混合检索:分片 → 惰性 Embedding → FTS5 ∪ KNN → RRF →(可选)Rerank。
 
@@ -550,6 +646,9 @@ async def doc_hybrid_search(root: Path, query: str, limit: int = 5,
     索引落 <根>/.otter/rag/docs.sqlite;chunk_id 用相对路径(#序号),可跨次复用。
     2026-10-21 精排:RRF 先取放大候选(3×limit)交给 rerank 精选取 limit——
     粗排保召回,精排管排序;未注入 rerank_fn 时行为与之前完全一致。
+    2026-10-28 query 预处理:加 rewrite_fn——变体各成一路 FTS/KNN(变体批量一次
+    embed,本地多路零远程成本)融合;未注入时单路退化,行为与之前完全一致;
+    rerank 仍用原 query,变体只扩召回面不污染精排。
     """
     base = root if root.is_dir() else root.parent
     files = [root] if root.is_file() else sorted(
@@ -582,7 +681,8 @@ async def doc_hybrid_search(root: Path, query: str, limit: int = 5,
         index = RagIndex(base / ".otter" / "rag" / "docs.sqlite", max(dim, 0))
         _DOC_INDEX[base] = index
 
-    knn_hits: list[RagHit] = []
+    variants = await rewrite_query(query, rewrite_fn)  # 2026-10-28 变体;未注入=[query]
+    knn_paths: list[list[RagHit]] = []
     # 候选放大:去重(按文档)与融合都会收缩结果,两路先多取再去精
     fetch = max(limit * 8, limit)
     if dim > 0:
@@ -592,21 +692,26 @@ async def doc_hybrid_search(root: Path, query: str, limit: int = 5,
                 vecs = await embed([t for _, t in todo])
                 index.upsert([(cid, str(base), text, vec)
                               for (cid, text), vec in zip(todo, vecs)])
-            qv = (await embed([query]))[0]
-            knn_hits = index.knn(qv, k=fetch)
+            # 2026-10-28 变体批量一次 embed(远程请求数不随变体数增长),
+            # 每变体一路 KNN(SQLite 本地查询);失败时整组退纯词法
+            qvs = await embed(variants)
+            knn_paths = [index.knn(qv, k=fetch) for qv in qvs]
         except Exception:
-            knn_hits = []  # 向量分支失败:退纯词法
+            knn_paths = []  # 向量分支失败:退纯词法
 
     # 词法路:补齐未入库分片后查 FTS5(vec=None 只进词法列)
     lexical_todo = [(cid, text) for cid, text in chunks if index.stale(cid, text)]
     if lexical_todo:
         index.upsert([(cid, str(base), text, None) for cid, text in lexical_todo])
-    fts_hits = index.fts(query, limit=fetch)
+    # 2026-10-28 每变体一路 FTS(本地);未注入 rewrite_fn 时退化为单路=现状
+    fts_paths = [index.fts(v, limit=fetch) for v in variants]
     # 2026-09-29 融合前按文档去重:两路各自只留每文档最高排名片,防止
     # 多片沾边的长文档凭块数碾压真正的目标文档
     # 2026-10-21 精排:融合取放大候选交 rerank(未配置时 rerank_hits 原样截断)
-    fused = rrf_fuse(_first_hit_per_doc(knn_hits),
-                     _first_hit_per_doc(fts_hits))[:max(limit * 3, limit)]
+    # 2026-10-28 多变体成路后 rrf_fuse 直接吃多路;rerank 仍传原 query
+    # 锚定用户真实意图(变体只扩召回面,不污染精排)
+    fused = rrf_fuse(*[_first_hit_per_doc(p) for p in knn_paths],
+                     *[_first_hit_per_doc(p) for p in fts_paths])[:max(limit * 3, limit)]
     return await rerank_hits(query, fused, limit, rerank_fn)
 
 
@@ -645,11 +750,13 @@ class DocSearchTool(Tool):
             return f"[otter] 路径不存在:{raw}"
         limit = int(args.get("limit", 5) or 5)
         # 2026-10-21 精排接入:rerank 客户端与 embed 同法从环境构造,未配置即 None
+        # 2026-10-28 query 预处理:改写函数同法从环境构造,未配置即 None 直通
         rerank_client = build_rerank_client_from_env()
         hits = await doc_hybrid_search(
             root, str(args.get("query", "")), limit=limit,
             embed_client=build_embed_client_from_env(),
-            rerank_fn=(rerank_client.rerank if rerank_client else None))
+            rerank_fn=(rerank_client.rerank if rerank_client else None),
+            rewrite_fn=build_rewrite_fn_from_env())
         if not hits:
             return "[otter] 没有检索到相关片段"
         return "\n\n".join(f"◆ {h.key}\n{h.text[:400]}" for h in hits)

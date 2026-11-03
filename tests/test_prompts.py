@@ -77,7 +77,8 @@ def test_agentloop_supports_base_system_override():
 
     lp = loop.AgentLoop(None, None, None, base_system="XX-子代理提示-XX")
     view = lp._build_view([Message(role="user", content="hi")], loop.SummaryState())
-    assert view[0].content.startswith("XX-子代理提示-XX")
+    # 2026-11-01 全量覆盖:system 整体=传入文本,不再附加 edit_hint/计划指令等任何段
+    assert view[0].content == "XX-子代理提示-XX"
 
 
 def test_subagent_system_actually_wired():

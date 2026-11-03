@@ -135,19 +135,22 @@ def test_skills_payload_two_zones(tmp_path: Path, monkeypatch):
     bad = tmp_path / ".otter" / "skills" / "bad"
     bad.mkdir()
     (bad / "SKILL.md").write_text("没有 front matter 的坏文件", encoding="utf-8")
-    # 候选:挖掘产物 json
-    cdir = tmp_path / ".otter" / "skills" / "candidates"
-    cdir.mkdir()
-    (cdir / "run9.json").write_text(
-        '{"run_id": 9, "name": "cand-x", "description": "候选描述", '
-        '"procedure": "步骤…", "created": "2026-10-26"}', encoding="utf-8")
+    # 候选:簇挖掘产物 json(2026-11-03 修路径:实际落 .otter/skill-learning/
+    # candidates/(SkillCandidate 字段),此前误读 skills/candidates/ 恒空)
+    cdir = tmp_path / ".otter" / "skill-learning" / "candidates"
+    cdir.mkdir(parents=True)
+    (cdir / "abc123def456.json").write_text(
+        '{"id": "abc123def456", "action": "create", "status": "pending", '
+        '"proposed_name": "cand-x", "description": "候选描述", '
+        '"procedure": ["步骤一", "步骤二"], "created": "2026-11-03"}', encoding="utf-8")
 
     payload = _skills_payload(root=tmp_path / ".otter" / "skills")
     assert [s["name"] for s in payload["confirmed"]] == ["demo-skill"]  # 坏文件被跳过
     s = payload["confirmed"][0]
     assert s["description"] == "演示技能" and "第一步" in s["body"]  # 正文全量直带
-    assert payload["candidates"][0]["name"] == "cand-x"
-    assert payload["candidates"][0]["run_id"] == 9
+    c = payload["candidates"][0]
+    assert c["name"] == "cand-x" and c["id"] == "abc123def456"
+    assert c["status"] == "pending" and "步骤一" in c["procedure"]  # 数组已 join 成文本
     # 空目录:不炸、两区空
     empty = _skills_payload(root=tmp_path / "nowhere")
     assert empty == {"confirmed": [], "candidates": []}

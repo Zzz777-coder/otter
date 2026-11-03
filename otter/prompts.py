@@ -16,6 +16,7 @@
 - SUMMARY_PROMPT         → context.summarizer 滚动压缩
 - REFLECT_PROMPT         → memory_runtime.run_reflection Run 后反思
 - DISTILL_PROMPT         → skills.maybe_distill 技能提炼
+- REWRITE_PROMPT         → rag.build_rewrite_fn_from_env 检索前查询变体改写
 """
 
 from __future__ import annotations
@@ -185,3 +186,12 @@ DISTILL_PROMPT = """你是技能提炼器。判断本次任务是否产生了值
 {"action":"none"} 或
 {"action":"create","name":"短横线小写名","description":"一句话何时用","procedure":"分步骤做法(含注意事项)"}
 判定:可复用的方法论→create;一次性的执行细节→none。宁缺毋滥。"""
+
+# 查询变体改写器(2026-10-28 query 预处理:注入=rag.build_rewrite_fn_from_env,
+# 检索前把用户/模型的查询改写成检索友好变体,提升词法+向量混合召回)
+REWRITE_PROMPT = """你是检索查询改写器。把[查询]改写为 2-4 个检索友好的变体,用于混合检索(词法+向量)召回:
+- 换同义/近义表述:口语转关键词、缩写补全称、换常用说法
+- 中英互补:术语可能以另一语言写入文档
+- 补全隐含限定词(领域、对象名),使变体可独立检索
+纪律:每个变体是独立完整的查询;不改变原查询意图;不尝试回答问题;不编造原文没有的实体。
+输出严格 JSON(不要围栏、不要多余文字):{"variants": ["变体1", "变体2", "变体3"]}"""

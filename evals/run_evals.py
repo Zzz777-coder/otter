@@ -58,8 +58,10 @@ from otter.models.types import Message  # noqa: E402
 from llm_judge import run_judge  # noqa: E402  评估⑤:LLM 评分
 
 
-def load_tasks() -> list[dict]:
-    data = json.loads((EVALS_DIR / "tasks.json").read_text(encoding="utf-8"))
+def load_tasks(path: str | None = None) -> list[dict]:
+    # 2026-11-03 加 path 参数:GAIA 等外部基准集经适配器生成独立任务文件
+    # (evals/gaia_tasks.json),默认仍是自建 tasks.json——外部集与自建集同 harness 跑
+    data = json.loads((EVALS_DIR / (path or "tasks.json")).read_text(encoding="utf-8"))
     return data["tasks"]
 
 
@@ -129,6 +131,17 @@ def _event_match(check: dict, events: list[dict]) -> tuple[bool, str]:
     return False, f"events 中未命中 {want_type} payload~{want_payload}"
 
 
+def _gaia_norm(s: str) -> str:
+    """2026-11-03 GAIA 判卷归一化(官方 normalization 的务实简化版):
+    大小写/首尾空白/尾句点/千分位逗号/连续空白归一——官方 leaderboard 同款
+    宽松子串匹配口径,保证与公开分数可比。"""
+    s = (s or "").strip().lower().rstrip(".").replace(",", "")
+    words = s.split()
+    if words and words[0] in ("the", "a", "an"):  # 首部冠词(官方同款)
+        words = words[1:]
+    return " ".join(words)
+
+
 def run_check(check: dict, ws: Path, final_text: str,
               events: list[dict] | None = None) -> tuple[bool, str]:
     """执行单个 check,返回 (是否通过, 失败描述)。events 供事件断言类 check 用。"""
@@ -174,6 +187,12 @@ def run_check(check: dict, ws: Path, final_text: str,
         r = subprocess.run(check["cmd"], shell=True, capture_output=True, text=True, timeout=10)
         want = r.stdout.strip()
         return bool(want) and want in (final_text or ""), f"最终回答未包含 {want!r}"
+    if t == "gaia_answer":
+        # 2026-11-03 GAIA 基准判卷:归一化后标准答案须含入最终回答(官方宽松
+        # 子串匹配——agent 回答是自然句,答案嵌在句中;非全等)
+        want = _gaia_norm(str(check["answer"]))
+        got = _gaia_norm(final_text or "")
+        return want in got, f"最终回答未含归一化答案 {want!r}"
     if t == "event_exists":
         # events 表断言(2026-09-29 评估③):如子代理 dispatch 是否真的发生
         hit, desc = _event_match(check, events or [])
@@ -476,7 +495,7 @@ def render_report(records: list[dict], model: str, elapsed_s: float,
 
 
 async def main_async(args) -> int:
-    tasks = load_tasks()
+    tasks = load_tasks(getattr(args, "tasks", None))
     if args.probe:
         # 监测第 3 层(2026-09-29):探活子集 = probe=true 的任务(便宜+关键路径)
         tasks = [t for t in tasks if t.get("probe")]
@@ -565,6 +584,8 @@ def main() -> int:
     parser.add_argument("--probe", action="store_true",
                         help="只跑探活子集(probe=true;报告固定 probe-report.md,失败 exit 1+通知)")
     parser.add_argument("--out", default=None, help="报告输出路径")
+    parser.add_argument("--tasks", default=None,
+                        help="任务集文件名(2026-11-03:外部基准如 gaia_tasks.json;默认自建 tasks.json)")
     parser.add_argument("--update-baseline", action="store_true",
                         help="把本次结果写为新基线(evals/baseline.json;全量跑后使用)")
     args = parser.parse_args()

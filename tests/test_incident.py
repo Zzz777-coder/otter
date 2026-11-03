@@ -116,3 +116,30 @@ def test_patrol_archives_high_finding_runs(tmp_path):
     code2 = patrol.run_patrol(hours=1.0, workspace=tmp_path, notify=False)
     assert code2 == 1
     assert (base / "incident.json").is_file()
+
+
+def test_archive_budget_incident_payload_and_dedup(tmp_path):
+    """2026-11-03 GUI 熔断自动归档(gui.archive_budget_incident):payload 带
+    README 摘要/路径/用量;同 Run 重复归档去重返回 None(熔断提示只弹一次)。"""
+    from otter.gui import archive_budget_incident
+
+    store = _mkstore(tmp_path)
+    rid = _seed_failed_run(store)
+
+    class _Usage:  # 最小 usage 桩:对齐 ModelUsage 的两字段口径
+        input_tokens = 12_566
+        output_tokens = 972
+
+    class _Result:  # 最小 AgentResult 桩:辅助函数只读 usage(stop_reason 由调用方过滤)
+        usage = _Usage()
+
+    p1 = asyncio.run(archive_budget_incident(store, rid, _Result(), tmp_path))
+    assert p1 is not None and p1["type"] == "RUN_BUDGET_ARCHIVED"
+    assert f"run-{rid}" in p1["path"] and "incident" in p1["path"]
+    assert "事故包" in p1["readme"] and "run_budget_exceeded" in p1["readme"]
+    assert p1["run_id"] == rid and p1["usage_in"] == 12_566 and p1["usage_out"] == 972
+
+    # 同 Run 二次归档:archive_incident 自带去重(目录已存在)→ None
+    p2 = asyncio.run(archive_budget_incident(store, rid, _Result(), tmp_path))
+    assert p2 is None
+    asyncio.run(store.close())

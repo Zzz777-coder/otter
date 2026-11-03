@@ -48,6 +48,7 @@ pdf = [
 
 [project.scripts]
 otter = "otter.__main__:main"
+otter-mcp = "otter.mcp_server:main"  # 2026-10-31 MCP Server 入口:外部 AI 客户端以 stdio 拉起
 
 [build-system]
 requires = ["setuptools>=68"]
