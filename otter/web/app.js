@@ -176,9 +176,16 @@ window.otterUI = {
     else if (type === "RUN_BUDGET_WARNING") { meta("system", `💰 预算提醒 ${p.used}/${p.budget} token`); }
     else if (type === "RUN_BUDGET_FINALIZING") { meta("system", "💰 预算收口:即将耗尽,已注入收口指令"); }
     else if (type === "RUN_BUDGET_EXCEEDED") { meta("err", `💰 预算硬停 ${p.used}/${p.budget} token`); }
+    // 2026-11-03 熔断归档卡:EXCEEDED 只是一行红字,归档包在哪、现场长什么样
+    // 用户无从知晓——此卡把归档路径+README 现场摘要直接端到眼前(后端 Run 结束
+    // 时自动 archive_incident 后推送)
+    else if (type === "RUN_BUDGET_ARCHIVED") { budgetArchivedCard(p); }
     // 2026-09-29 用户要求(仿 codex 压缩展示):压缩不再缩成一行横线——渲染摘要卡,
     // 把压缩产物(当前目标/已完成/待办等)直接展示给用户;无 summary 的旧事件退回提示行
     else if (type === "CONTEXT_COMPACTED") { showCompactCard(p); }
+    // 2026-11-03 挖掘提示卡(用户需求:回复完自动提示"监测到重复多次,是否形成
+    // skill?")——此前该事件无分支,提示静默丢失,用户须主动 /skill cand 才知道
+    else if (type === "SKILL_DISTILLED") { skillDistillCard(p); }
     // 2026-09-23 常驻 PLAN 模式:计划产物落盘提示(loop 的 Plan Mode v2 既有事件)
     else if (type === "PLAN_RESULT") {
       if (p.valid && p.plan_file) meta("ok", `📋 计划已存盘:${p.plan_file}(切回 Act 后可要求按它执行)`);
@@ -267,6 +274,10 @@ window.otterUI = {
         currentChunk.className = "md-chunk";
         currentAssistant.querySelector(".body").appendChild(currentChunk);
         renderMarkdown(currentChunk, m.content);
+      } else if (m.role === "compact") {
+        // 2026-11-03 回放渲染压缩卡:后端把该轮 CONTEXT_COMPACTED 事件按 run 归属
+        // 插进回放流(role=compact),与实时同款渲染(run_id 去重防与缓存态重复)
+        showCompactCard(m);
       } else if (m.role === "tool") {
         const firstLine = (m.content || "").split("\n").find((l) => l.trim()) || "";
         meta("tool", `⚡ ${m.name || "tool"} ${firstLine.slice(0, 80)}`);
@@ -859,12 +870,19 @@ const COMPACT_GROUPS = [
   ["completed_work", "已完成"], ["pending_work", "待办"], ["important_facts", "重要事实"],
 ];
 function showCompactCard(p) {
+  // 2026-11-03 run 级去重:收尾补发/回放与实时事件撞车时只留一张卡
+  // (data-run-id 标记;旧事件无 run_id 不去重,行为同前)
+  if (p.run_id && document.querySelector(`.compact-card[data-run-id="${p.run_id}"]`)) return;
   if (!p.summary || !p.summary.current_objective) {
     meta("system", `⇩ 上下文已压缩(第 ${p.compressions} 次,已覆盖 ${p.covered} 条)`);  // 旧形态兼容
     return;
   }
   const card = document.createElement("div");
-  card.className = "compact-card";
+  // 2026-11-03 用户要求:默认展开+左侧高亮条——收起成一行灰字时易被长回复
+  // 刷屏错过(低预算实测四轮长文,用户报告"没看到压缩"),压缩必须一眼可见;
+  // 点击 head 仍可收起/再展开(交互不变,只翻转默认态)
+  card.className = "compact-card open";
+  if (p.run_id) card.dataset.runId = String(p.run_id);  // 2026-11-03:run 级去重标记
   const head = document.createElement("div");
   head.className = "compact-head";
   const title = document.createElement("span");
@@ -872,10 +890,10 @@ function showCompactCard(p) {
   title.textContent = `⇩ 上下文已压缩(第 ${p.compressions} 次 · 已覆盖 ${p.covered} 条)`;
   const arrow = document.createElement("span");
   arrow.className = "compact-arrow";
-  arrow.textContent = "▸";
+  arrow.textContent = "▾";  // 默认展开,箭头随初始态向下
   head.append(title, arrow);
   // 2026-09-29 用户要求(真机反馈:滚动摘要逐次合并,多张卡内容几乎一样刷屏):
-  // 默认收成一行,点击展开/收起(与过程折叠块同款交互)
+  // 点击展开/收起(与过程折叠块同款交互);2026-11-03 起默认态改为展开(见上)
   head.onclick = () => {
     card.classList.toggle("open");
     arrow.textContent = card.classList.contains("open") ? "▾" : "▸";
@@ -1454,6 +1472,89 @@ async function loadArtifacts() {
 $("#artSearch").addEventListener("input", () => renderArtifacts(lastArtifacts || [], $("#artSearch").value));
 $("#reloadArtifacts").addEventListener("click", loadArtifacts);
 
+// ── 2026-11-03 挖掘提示卡 + 候选就地审阅(用户需求:otter 在回复后自动说
+// "监测到已经重复多次该任务,是否形成 skill?",当场点按钮决定,不再绕 CLI)──
+// 调后端 review_skill_candidate(与 CLI /skill accept|reject 同一 Human Gate,
+// 前端只做入口);按钮点击后就地变结果态并刷新技能页。
+async function reviewSkillCand(candId, accept, setStatus) {
+  let msg;
+  try {
+    msg = await window.pywebview.api.review_skill_candidate(candId, !!accept);
+  } catch (e) {
+    msg = "调用失败:" + String(e);
+  }
+  setStatus(msg);
+  try { await loadSkills(); } catch (e) { /* 技能页未初始化等不致命 */ }
+}
+function skillDistillCard(p) {
+  const cands = p.candidates || [];
+  // 旧形态兼容:只有 note 无结构化候选 → 退回一行提示(不炸)
+  if (!cands.length) { meta("ok", p.note || "Skill Learning:有新候选(技能页查看)"); return; }
+  for (const c of cands) {
+    const card = document.createElement("div");
+    card.className = "compact-card open";  // 复用压缩卡观感,默认展开(审阅件不折叠)
+    const title = document.createElement("div");
+    title.className = "compact-title";
+    title.textContent = `♻ 监测到重复任务模式(${c.source_count || "?"} 个同类任务)`;
+    const body = document.createElement("div");
+    body.className = "compact-body";
+    const name = document.createElement("div");
+    name.className = "compact-goal";
+    name.textContent = `候选技能:${c.name || "?"}`;
+    const desc = document.createElement("div");
+    desc.className = "compact-item";
+    desc.textContent = c.description || "";
+    body.append(name, desc);
+    const actions = document.createElement("div");
+    actions.style.cssText = "margin-top:10px;display:flex;gap:8px;align-items:center;";
+    const status = document.createElement("span");
+    status.style.cssText = "font-size:11.5px;color:var(--muted);";
+    const setStatus = (t) => { status.textContent = t; };
+    const mkBtn = (label, accept) => {
+      const b = document.createElement("button");
+      b.className = "art-btn";
+      b.textContent = label;
+      b.onclick = async () => {
+        b.disabled = true;
+        setStatus("处理中…");
+        await reviewSkillCand(c.id, accept, setStatus);
+        actions.querySelectorAll("button").forEach((x) => (x.disabled = true));
+      };
+      return b;
+    };
+    actions.append(mkBtn("✓ 形成 skill", true), mkBtn("✗ 跳过", false), status);
+    body.appendChild(actions);
+    card.append(title, body);
+    mountAboveThinking(card);
+  }
+  railDot("skills", true);  // rail 技能键亮标:有待审候选(同产物键口径)
+}
+
+// 2026-11-03 预算熔断自动归档卡:标题+token/路径 meta+README 现场摘要(只读展示,
+// 无动作按钮——复核走 .otter/incidents/run-N/ 原始档案);亮 runs 键提示可去历史页
+function budgetArchivedCard(p) {
+  const card = document.createElement("div");
+  card.className = "compact-card open";  // 复用压缩卡观感,默认展开(现场件不折叠)
+  const title = document.createElement("div");
+  title.className = "compact-title";
+  title.textContent = `⚠ 预算熔断 · Run #${p.run_id ?? "?"}(现场已自动归档)`;
+  const body = document.createElement("div");
+  body.className = "compact-body";
+  const metaLine = document.createElement("div");
+  metaLine.className = "compact-item";
+  metaLine.textContent = `token ${p.usage_in ?? "?"}in / ${p.usage_out ?? "?"}out · 归档:${p.path || "?"}`;
+  body.appendChild(metaLine);
+  if (p.readme) {  // 后端截断过的 README 摘要;缺字段(旧形态)只显示 meta 行不炸
+    const pre = document.createElement("pre");
+    pre.style.cssText = "max-height:240px;overflow:auto;font-size:11px;white-space:pre-wrap;";
+    pre.textContent = p.readme;
+    body.appendChild(pre);
+  }
+  card.append(title, body);
+  mountAboveThinking(card);
+  railDot("runs", true);  // rail 历史键亮标:熔断 Run 可回查
+}
+
 // ── 技能页(2026-10-26 新增):.otter/skills 快照,转正/候选两区 ──
 // 条目复用记忆页 mem-item 观感:标题+描述副行+来源/时间 meta,点击展开正文;
 // 候选只读(审批动作不进只读页,确认转正走 CLI /skill accept)
@@ -1506,7 +1607,28 @@ function renderSkills(sk, q = "") {
     sub.textContent = c.description || "";
     const meta = document.createElement("div");
     meta.className = "mem-meta";
-    meta.textContent = `候选 · run${c.run_id != null ? c.run_id : "?"} · ${c.created || ""}`;
+    // 2026-11-03 对齐簇挖掘候选真实字段(action/status;旧 run_id 已不存在)
+    meta.textContent = `候选 · ${c.action || "?"} · ${c.status || "?"} · ${c.created || ""}`;
+    // 2026-11-03 就地审阅按钮(与挖掘提示卡同入口),替代"确认转正走 CLI"
+    if (c.status === "pending" && c.id) {
+      const stat = document.createElement("span");
+      stat.style.cssText = "margin-left:8px;";
+      const mk = (label, accept) => {
+        const b = document.createElement("button");
+        b.className = "art-btn";
+        b.style.cssText = "padding:2px 8px;font-size:11px;margin-left:6px;";
+        b.textContent = label;
+        // stopPropagation:防按钮点击冒泡触发条目折叠(toggle open)
+        b.onclick = async (e) => {
+          e.stopPropagation();
+          b.disabled = true;
+          stat.textContent = "处理中…";
+          await reviewSkillCand(c.id, accept, (t) => { stat.textContent = t || ""; });
+        };
+        return b;
+      };
+      meta.append(mk("✓ 转正", true), mk("✗ 跳过", false), stat);
+    }
     const body = document.createElement("div");
     body.className = "mem-body";
     body.textContent = c.procedure || "";

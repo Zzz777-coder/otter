@@ -290,10 +290,18 @@ class AgentLoop:
     def _build_view(self, messages: list[Message], state: SummaryState) -> list[Message]:
         """请求视图 = system(身份+编辑策略+AGENTS.md+Core记忆+技能+摘要+召回+任务快照+预算) + 未压缩尾部。
         2026-09-23 套件化:系统提示可被 base_system 覆盖(子代理),采纳计划文案移至 prompts.py。
+        2026-11-01 全量覆盖:base_system 传入即 system 整体就是它,不再附加任何段
+        (此前是部分替换:只换首段基底,edit_hint/计划指令/记忆/预算等照拼,覆盖方拿到"混装"system;
+        需要的引导由覆盖文案自带)。
         2026-10-15 缓存友好重排:各段按变化频率排序(会话稳定段前置、Step 级易变段后置)——
         DeepSeek/OpenAI 自动缓存与 Anthropic 显式 cache_control 的命中前提都是前缀逐字节一致,
         易变内容插在中段会把稳定前缀打碎(行业常规:static → dynamic 排序)。"""
-        parts = [(self.base_system or BASE_SYSTEM) + self._edit_hint]
+        # 2026-11-01 全量覆盖短路:覆盖方(子代理等)不进入下方动态段拼装
+        if self.base_system:
+            view = [Message(role="system", content=self.base_system)]
+            view.extend(messages[state.covered:])
+            return view
+        parts = [BASE_SYSTEM + self._edit_hint]
         # Plan Mode v2(2026-09-23):产品经理指令(结构化计划契约)+ 采纳计划注入
         if getattr(self, "_plan_mode_directive", False):
             from otter.plans import PLAN_DIRECTIVE
@@ -492,7 +500,8 @@ class AgentLoop:
                 _cu = getattr(self, "_last_compress_usage", None)
                 await self._emit(
                     run_id, "CONTEXT_COMPACTED",
-                    {"covered": state.covered, "compressions": state.compressions,
+                    {"run_id": run_id,  # 2026-11-03:前端按 run 去重压缩卡(补发/回放与实时撞车只留一张)
+                     "covered": state.covered, "compressions": state.compressions,
                      # 2026-09-29 压缩可视化(用户要求仿 codex):事件携带压缩产物的
                      # 结构化内容(当前目标/已完成/待办等)——GUI 据此渲染"已压缩的
                      # 早期对话"摘要卡,此前只有一行计数,压了什么用户看不见

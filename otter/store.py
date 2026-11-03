@@ -254,6 +254,33 @@ class Store:
             out.append(Message(role=role, content=content, tool_calls=tool_calls, name=name))
         return out
 
+    async def conversation_message_index(self, cid: int) -> list[tuple[int, int | None]]:
+        """2026-11-03 新增:会话消息的 (id, run_id) 同序索引——回放插压缩卡定位用
+        (load_conversation_messages 不返回定位列,独立小查询避免动其签名)。"""
+        cursor = await self._db.execute(
+            "SELECT id, run_id FROM messages WHERE conversation_id=? ORDER BY id", (cid,))
+        return [(r[0], r[1]) for r in await cursor.fetchall()]
+
+    async def load_conversation_compactions(self, cid: int) -> dict[int, dict[str, Any]]:
+        """2026-11-03 新增:会话内各 Run 的最近一次 CONTEXT_COMPACTED 载荷(回放渲染压缩卡)。
+        压缩事件只在 events 表,回放消息流此前不含它——用户切回旧会话看不到任何压缩
+        痕迹;归属经 messages.run_id(与 load_conversation_file_changes 同口径);
+        同 Run 多次压缩只留最后一次(滚动摘要后一次覆盖前一次,水位语义)。"""
+        cursor = await self._db.execute(
+            "SELECT e.run_id, e.payload_json FROM events e"
+            " WHERE e.type='CONTEXT_COMPACTED' AND e.run_id IN ("
+            "  SELECT DISTINCT run_id FROM messages WHERE conversation_id=? AND run_id IS NOT NULL)"
+            " ORDER BY e.id",
+            (cid,),
+        )
+        out: dict[int, dict[str, Any]] = {}
+        for run_id, payload_json in await cursor.fetchall():
+            try:
+                out[run_id] = json.loads(payload_json)
+            except json.JSONDecodeError:
+                continue  # 坏载荷跳过,不阻断回放
+        return out
+
     async def load_conversation_file_changes(self, cid: int) -> list[dict[str, Any]]:
         """按会话取文件变更清单(2026-09-29 用户要求"界面能打开文件"):FILE_CHANGED
         事件经 messages.conversation_id 归会话(与 _runs_rows 同口径——runs 表本身

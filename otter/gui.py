@@ -35,7 +35,7 @@ WEB_DIR = Path(__file__).parent / "web"
 # 2026-09-23 深夜教训:WKWebView 对 file:// 的 **index.html 本体**也缓存——子资源的
 # ?v= 再怎么 bump,入口页不变就整套旧资源照常服务(用户看到"界面没变")。修法:
 # 窗口 URL 自带构建戳,每次改 web/ 时与 index.html 内 ?v= 一起同步 bump 这里。
-WEB_BUILD = "20261023a"  # 20261023a:正文内联文件路径可点击打开(index.html ?v= 同步)
+WEB_BUILD = "compactfix1"  # compactfix1:压缩卡回放+run级去重+收尾补发(2026-11-03;戳换全新串防 WKWebView 缓存旧前端;index.html ?v= 同步)
 
 
 class DiffGateSession:
@@ -211,11 +211,17 @@ class OtterWebGui:
             await self.store.touch_conversation(self.current_cid, title=prompt[:20])
         cid = self.current_cid
         run_id = await self.store.new_run()
+        self._pending_compact = None  # 2026-11-03 压缩卡防丢:本 run 的补发载荷(见收尾)
 
         async def on_event(type_: str, payload: dict) -> None:
             # R7:loop 调 gate 前必发 DIFF_PREVIEW(name/path)——记录用于同目录放行判定
             if type_ == "DIFF_PREVIEW":
                 self.gate_session.record(payload.get("name", ""), payload.get("path", ""))
+            # 2026-11-03 压缩卡防丢:CONTEXT_COMPACTED 在 run 极早期(首次调模型前)跨桥,
+            # E2E 复现偶发与前端 submit 状态机竞争丢卡(事件已落库而上屏失败)——
+            # 先暂存,run 收尾补发一次,前端按 run_id 去重(最多一张卡)
+            if type_ == "CONTEXT_COMPACTED":
+                self._pending_compact = {"type": "CONTEXT_COMPACTED", **payload}
             self._js("onEvent", {"type": type_, **payload})
 
         async def diff_preview_gate(diff_text: str) -> bool:
@@ -271,6 +277,7 @@ class OtterWebGui:
             # 2026-09-29 修复:GUI 漏传 instructions——AGENTS.md 分层指令此前只在
             # CLI/库形态生效,GUI 用户级规则从未注入(装配盲点,与 engine 同源)
             from otter.agents_md import load_instructions
+            from otter.context.summarizer import RollingSummarizer
 
             agent = AgentLoop(
                 self.adapter, registry, self.store,
@@ -281,6 +288,14 @@ class OtterWebGui:
                 memory_bundle=self.memory_bundle,
                 activated_tools=self._activated,  # 修正:与 ToolSearchTool 同一对象
                 run_budget=self.config.run_budget,
+                # 2026-11-03 修复:GUI 漏传压缩四件套——AgentLoop 默认 summarizer=None,
+                # 压缩机制在 GUI 会话整体旁路(实测 GUI 四轮长对话零压缩;与 2026-09-29
+                # "GUI 漏传 instructions" 同款装配盲点);补齐后与 CLI/engine 同源,
+                # OTTER_COMPRESS=0 关闭语义保持一致,摘要模型复用 reflection_adapter
+                summarizer=RollingSummarizer(self.reflection_adapter) if self.config.compress else None,
+                context_budget=self.config.context_budget,
+                trigger_ratio=self.config.trigger_ratio,
+                keep_recent=self.config.keep_recent,
                 # v0.3:反思走便宜模型角色(与 CLI 同配置)
                 reflection_adapter=getattr(self, "reflection_adapter", None),
             )
@@ -306,6 +321,22 @@ class OtterWebGui:
             self._js("onDone", {"summary": result.summary(), "final_text": result.final_text,
                                 "usage_in": result.usage.input_tokens,
                                 "usage_out": result.usage.output_tokens})
+            # 2026-11-03 压缩卡防丢兜底:onDone 后补发本 run 压缩事件(前端 run_id 去重;
+            # 正常时序事件已即时上屏,此处补发被去重吞掉;仅竞争丢失时兜底上屏)
+            if getattr(self, "_pending_compact", None):
+                self._js("onEvent", self._pending_compact)
+                self._pending_compact = None
+            # 2026-11-03 熔断留痕 GUI 闭环:预算硬停的 Run 当场自动归档事故包并
+            # 推送 RUN_BUDGET_ARCHIVED,前端弹"熔断+归档路径+现场摘要"卡。归档
+            # 从此不依赖用户记得跑 --patrol;失败静默不影响主结果
+            if result.stop_reason == "run_budget_exceeded":
+                try:
+                    payload = await archive_budget_incident(
+                        self.store, run_id, result, Path.cwd())
+                    if payload:
+                        self._js("onEvent", payload)
+                except Exception:
+                    pass
             # 2026-10-26 A2 补缺:GUI 接技能簇挖掘入口——CLI(repl)早有,GUI 是主入口
             # 却没接,提炼闭环在 GUI 断头(技能只进不出)。与 repl 同款:凑满一批
             # Completed Task 触发,反思级模型挖掘,失败静默不影响主结果
@@ -319,7 +350,20 @@ class OtterWebGui:
                             getattr(agent, "reflection_adapter", None) or agent.adapter,
                             task_store, self.store)
                         if note:
-                            self._js("onEvent", {"type": "SKILL_DISTILLED", "note": note})
+                            # 2026-11-03 人审前移:推送附结构化候选清单(含 id),前端
+                            # 渲染"是否形成 skill?"提示卡并就地审阅。此前只推纯文本
+                            # note 且前端无 SKILL_DISTILLED 分支——提示静默丢失,用户须
+                            # 主动 /skill cand 才知道有候选,反馈环断在最后一米
+                            from otter.skill_learning import (SkillCandidateStatus,
+                                                              SkillCandidateStore)
+                            cands = [{
+                                "id": c.id, "name": c.proposed_name,
+                                "action": c.action.value, "description": c.description,
+                                "source_count": len(c.source_task_ids),
+                            } for c in SkillCandidateStore().list(
+                                status=SkillCandidateStatus.PENDING)]
+                            self._js("onEvent", {"type": "SKILL_DISTILLED",
+                                                 "note": note, "candidates": cands})
                 except Exception:
                     pass
         except asyncio.CancelledError:
@@ -346,6 +390,20 @@ class OtterWebGui:
                 # 改为:等后端就绪(兜底自初始化),异常显式回传 onError,句柄可停止。
                 async def _safe_start():
                     try:
+                        # 2026-11-02 chat 内斜杠命令拦截:/skill batch <N> 热切换
+                        # 挖掘门槛——GUI 无 REPL 命令层,不拦截会直发模型当普通消息。
+                        # 复用 skill_learning 同一函数(与 CLI /skill batch 同路径),
+                        # 回执走 onDone 即时收口(前端 submit 已 setBusy,onDone 负责复位)
+                        if prompt.startswith("/skill batch"):
+                            from otter.skill_learning import _batch_size, set_batch_size
+                            parts = prompt.split()
+                            if len(parts) >= 3 and parts[2].isdigit() and int(parts[2]) >= 2:
+                                msg = set_batch_size(int(parts[2]))
+                            else:
+                                msg = (f"当前挖掘门槛:{_batch_size()}"
+                                       f"(/skill batch <N> 切换,N≥2)")
+                            gui._js("onDone", msg)
+                            return
                         for _ in range(60):  # 最多等 30s 后端就绪
                             if gui.adapter is not None and gui.store is not None:
                                 break
@@ -421,12 +479,38 @@ class OtterWebGui:
                 # 汇总后挂到各轮最后一条 assistant 消息上(与实时 onDone 同一显示);
                 # 无用量数据的旧消息不带 usage 键,前端不显示该行
                 usage_rows = _conv_replay_usage(gui.db_path, cid, len(full))
-                gui._js("onHistory", [
-                    {"role": m.role, "content": m.content, "name": m.name,
-                     "usage_in": usage_rows[i]["in"] if usage_rows[i] else None,
-                     "usage_out": usage_rows[i]["out"] if usage_rows[i] else None}
-                    for i, m in enumerate(full)
-                ])
+                # 2026-11-03 回放补压缩卡:CONTEXT_COMPACTED 只在 events 表,消息回放
+                # 此前不含它(用户切回旧会话看不到压缩痕迹,截图反馈定位);按 run 归属
+                # 插到该轮消息末尾,前端 role=compact 分支渲染(与实时同款,run_id 去重)
+                _compact_at: dict[int, dict] = {}  # full 索引 → 压缩载荷
+                try:
+                    # switch 在 JsApi 线程(store 是 async,须 run_coroutine_threadsafe 调度)
+                    _fut_idx = asyncio.run_coroutine_threadsafe(
+                        gui.store.conversation_message_index(cid), gui.loop)
+                    _idx = _fut_idx.result(timeout=5)
+                    _fut_comp = asyncio.run_coroutine_threadsafe(
+                        gui.store.load_conversation_compactions(cid), gui.loop)
+                    _by_run = _fut_comp.result(timeout=5)
+                    _last_pos: dict[int, int] = {}
+                    for _i, (_mid, _mrun) in enumerate(_idx):
+                        if _mrun is not None and _i < len(full):
+                            _last_pos[_mrun] = _i
+                    for _rid, _pl in _by_run.items():
+                        if _rid in _last_pos:
+                            _compact_at[_last_pos[_rid]] = _pl
+                except Exception:
+                    _compact_at = {}  # 增强路径,失败不阻断回放
+                _items = []
+                for i, m in enumerate(full):
+                    _items.append({"role": m.role, "content": m.content, "name": m.name,
+                                   "usage_in": usage_rows[i]["in"] if usage_rows[i] else None,
+                                   "usage_out": usage_rows[i]["out"] if usage_rows[i] else None})
+                    if i in _compact_at:
+                        _p = _compact_at[i]
+                        _items.append({"role": "compact", "run_id": _p.get("run_id"),
+                                       "covered": _p.get("covered"), "compressions": _p.get("compressions"),
+                                       "summary": _p.get("summary")})
+                gui._js("onHistory", _items)
                 # 2026-09-29 用户要求(界面能打开文件):回放后补发本会话的文件变更
                 # 链接行——链接行此前只在实时事件渲染,重启/切会话回放时不重建,
                 # 界面上没有文件入口,想看文件只能去 Finder(真机反馈"文件打不开")
@@ -600,6 +684,14 @@ class OtterWebGui:
             def get_skills(self):
                 """2026-10-26 技能页:转正+候选两区快照,按查看根读取(与其他只读页同口径)"""
                 return _skills_payload(root=gui.view_root / ".otter" / "skills")
+
+            def review_skill_candidate(self, cand_id: str, accept: bool):
+                """2026-11-03 GUI 人审闭环(用户需求:挖掘提示卡/技能页按钮就地转正,
+                不再绕 CLI):直调 skill_learning.review 同一 Human Gate——候选校验、
+                写 SKILL.md、落状态全复用,GUI 只做入口不做第二套审批逻辑"""
+                from otter.skill_learning import review
+
+                return review(str(cand_id).strip().lower(), bool(accept))
 
             def get_run_detail(self, run_id: int):
                 return _run_detail(gui, run_id,
@@ -802,6 +894,34 @@ button:hover{opacity:.85}
         return False
 
 
+async def archive_budget_incident(store, run_id: int, result, workspace: Path) -> dict | None:
+    """2026-11-03 预算硬停自动归档:此前事故包只能 CLI --patrol 手动留存,GUI 是
+    主入口却熔断了不留痕,.otter/incidents/ 始终为空——"留痕可回查"断在主路径。
+    此处复用 incident.archive_incident 当场归档(自带去重:同 Run 目录已存在跳过),
+    返回推送用 payload(带 README 摘要);失败返回 None,调用方静默——留痕动作
+    绝不反过来打断主流程(与 patrol"失败静默"同语义)。"""
+    from otter.incident import archive_incident
+
+    run_row = next((r for r in await store.recent_runs(1.0) if r["id"] == run_id), None)
+    if run_row is None:  # recent_runs 时间窗捞不到时兜底(字段对齐 store 行结构)
+        run_row = {"id": run_id, "status": "failed",
+                   "stop_reason": "run_budget_exceeded",
+                   "started_at": None, "finished_at": None, "parent_run_id": None}
+    path = await archive_incident(store, run_row, [
+        {"kind": "failed", "severity": "high",
+         "detail": f"Run #{run_id} 失败(status=failed, stop=run_budget_exceeded)"},
+        {"kind": "budget", "severity": "medium",
+         "detail": f"Run #{run_id} 触发费用预算硬停(OTTER_RUN_BUDGET)"}], workspace)
+    if path is None:
+        return None
+    readme = (path / "README.md").read_text(encoding="utf-8")[:4000]  # 截断防超长推送
+    usage = getattr(result, "usage", None)
+    return {"type": "RUN_BUDGET_ARCHIVED", "run_id": run_id,
+            "path": str(path), "readme": readme,
+            "usage_in": getattr(usage, "input_tokens", None),
+            "usage_out": getattr(usage, "output_tokens", None)}
+
+
 def _db_ro(path: Path) -> sqlite3.Connection | None:
     if not path.is_file():
         return None
@@ -906,8 +1026,10 @@ def _skills_payload(root: Path | None = None) -> dict:
     """技能页数据快照(2026-10-26 新增 GUI 页)。两区:
     - confirmed:root/.otter/skills/*/SKILL.md(front matter 解析 + 正文全文,技能文件
       本身 KB 级,整篇直带免二次拉取;坏文件跳过不阻断,与 _artifacts_payload 同容错)
-    - candidates:root/.otter/skills/candidates/*.json(挖掘出的候选,GUI 第一版只读
-      展示,确认转正仍走 CLI /skill accept——审批动作不进只读页)
+    - candidates:root 的兄弟目录 .otter/skill-learning/candidates/*.json(挖掘出的
+      簇候选)。2026-11-03 修路径 bug:此前误读 root/candidates/(v0.4 簇挖掘上线
+      起候选实际落在 skill-learning/,旧路径恒空——空对空无人发现,真机蒸馏出
+      首个候选才暴露);字段同步对齐 SkillCandidate(id/proposed_name/procedure 数组)。
     刻意不经 skills._skills_root():其带 mkdir 写副作用,查看页不应触发写。
     2026-10-26 最近工作区:root 参数=工作区 .otter/skills 根(默认当前工作区)。"""
     import re as _re
@@ -932,17 +1054,24 @@ def _skills_payload(root: Path | None = None) -> dict:
                 "body": text[m.end():].strip(),
             })
     candidates: list[dict] = []
-    cand_dir = base / "candidates"
+    # 2026-11-03 修 bug:候选在 .otter/skill-learning/candidates/(base 的兄弟目录),
+    # 非此前误读的 base/candidates/;id 必带(前端审阅按钮定位候选要用)
+    cand_dir = base.parent / "skill-learning" / "candidates"
     if cand_dir.is_dir():
         for p in sorted(cand_dir.glob("*.json")):
             try:
                 data = json.loads(p.read_text(encoding="utf-8"))
             except (json.JSONDecodeError, OSError):
                 continue
+            proc = data.get("procedure") or []
             candidates.append({
-                "run_id": data.get("run_id"), "name": data.get("name", ""),
+                "id": p.stem,  # 文件名即候选 id(12 位 hex)
+                "name": data.get("proposed_name", ""),
+                "action": data.get("action", ""),
+                "status": data.get("status", ""),
                 "description": data.get("description", ""),
-                "procedure": data.get("procedure", ""), "created": data.get("created", ""),
+                "procedure": "\n".join(proc) if isinstance(proc, list) else str(proc),
+                "created": data.get("created", ""),
             })
     return {"confirmed": confirmed, "candidates": candidates}
 
@@ -1553,17 +1682,19 @@ def _artifact_probe_coroutine(gui: "OtterWebGui") -> None:
                         "completed_work": ["已定位压缩事件链路"],
                         "pending_work": ["等待人工验收"], "important_facts": []}})
         await asyncio.sleep(0.3)
-        step("CONTEXT_COMPACTED 渲染收起卡",
+        step("CONTEXT_COMPACTED 渲染压缩卡",
              str(js("document.querySelector('.compact-card') !== null")) in ("true", "True"))
-        step("默认收起(无 open)",
-             str(js("document.querySelector('.compact-card')?.classList.contains('open')")) in ("false", "False"))
-        js("document.querySelector('.compact-card .compact-head').onclick()")
-        await asyncio.sleep(0.2)
-        step("点击一行展开(open)",
+        # 2026-11-03 断言翻转:用户要求压缩卡默认展开(收起灰一行易被长回复刷屏
+        # 错过)——默认态由"无 open"改为"open",点击交互改为"展开→收起"方向验证
+        step("默认展开(open)",
              str(js("document.querySelector('.compact-card')?.classList.contains('open')")) in ("true", "True"))
-        step("展开后含当前目标与条目",
+        step("默认展开即含当前目标与条目",
              "探针目标:验证压缩摘要卡渲染" in str(js("document.querySelector('.compact-card')?.textContent || ''"))
              and "已定位压缩事件链路" in str(js("document.querySelector('.compact-card')?.textContent || ''")))
+        js("document.querySelector('.compact-card .compact-head').onclick()")
+        await asyncio.sleep(0.2)
+        step("点击一行收起(无 open)",
+             str(js("document.querySelector('.compact-card')?.classList.contains('open')")) in ("false", "False"))
         emit_event("CONTEXT_COMPACTED", {"covered": 3, "compressions": 1, "usage_in": 5, "usage_out": 5})
         await asyncio.sleep(0.3)
         step("旧形态(无 summary)不建第二张卡",

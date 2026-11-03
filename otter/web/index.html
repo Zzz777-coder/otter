@@ -9,7 +9,7 @@
   <meta http-equiv="Cache-Control" content="no-store, no-cache, must-revalidate" />
   <title>otter</title>
   <!-- 2026-09-22:版本查询串绕 WKWebView 静态缓存;marked(MIT)标准 markdown 渲染 -->
-  <link rel="stylesheet" href="style.css?v=20261026f" /><!-- 20261026f:技能页补 grid 定位+四周留白(四件套最后一件:漏进 #page-runs 等的 grid/padding 选择器) -->
+  <link rel="stylesheet" href="style.css?v=compactfix3" /><!-- compactfix3:压缩卡 flex-shrink:0 高度塌陷修复(compactfix2:对比度提权) -->
 </head>
 <body>
   <!-- 左侧图标栏 -->
@@ -122,7 +122,7 @@
   </div>
 
   <!-- 技能页(2026-10-26 新增):.otter/skills 快照,转正/候选两区,
-       点击展开 SKILL.md 正文;候选只读展示(确认转正走 CLI /skill accept) -->
+       点击展开 SKILL.md 正文;2026-11-03 候选区按钮化就地审阅(不再绕 CLI) -->
   <div class="page" id="page-skills">
     <div class="runs-head">
       <div class="panel-title">技能</div>
@@ -134,7 +134,7 @@
       <input id="skillSearch" type="text" placeholder="搜索技能" autocomplete="off" />
       <div class="mem-sec">已转正 · 常驻注入 system</div>
       <div id="skillList"></div>
-      <div class="mem-sec">候选 · 待确认(用 /skill accept 转正)</div>
+      <div class="mem-sec">候选 · 待确认(点按钮就地转正/跳过)</div>
       <div id="skillCandList"></div>
     </div>
   </div>
@@ -146,6 +146,6 @@
 
   <footer id="statusbar">启动中…</footer>
   <script src="marked.min.js?v=1"></script>
-  <script src="app.js?v=20261026c"></script><!-- 20261026c:技能页过滤只匹配可见行(名称+描述),正文不进过滤面 -->
+  <script src="app.js?v=compactfix1"></script><!-- compactfix1:压缩卡回放+去重+补发(戳换全新串:WKWebView 疑似缓存旧 d,全新URL必拉新) -->
 </body>
 </html>

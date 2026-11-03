@@ -201,15 +201,23 @@ body {
   border-top: 1px dashed #e0e6f0; margin-top: 6px;
 }
 
-/* 2026-09-29 压缩摘要卡(用户要求仿 codex):默认一行收起,点击展开分组 bullet */
+/* 2026-09-29 压缩摘要卡(用户要求仿 codex):点击展开/收起分组 bullet */
+/* 2026-11-03 用户要求:默认展开+蓝色左边条;同日真机验收(红块实验)定版:
+   浅色卡(#fbfcfe)夹在长文间视觉不可辨识,用户反复扫视不到——提高对比度:
+   浅蓝底+4px 左条+标题全黑,与正文明确区隔 */
 .compact-card {
-  max-width: 650px; margin: 8px 0 4px;
-  background: #fbfcfe; border: 1px solid #e0e6f0; border-radius: 9px;
+  max-width: 650px; margin: 14px 0 8px;
+  /* 2026-11-03 高度塌陷修复:#thread 是 column flex + 滚动容器,子项默认 flex-shrink:1
+     会被压缩——实测本卡被压到 2px(标题 29px+摘要 493px 全被 overflow:hidden 裁掉,
+     用户只见 4px 蓝边一条线);flex-shrink:0 恢复内容高度 */
+  flex-shrink: 0;
+  background: #eef4fd; border: 1px solid #c6d6f0; border-radius: 9px;
+  border-left: 4px solid #3b6fd4;
   overflow: hidden;
 }
 .compact-head {
-  display: flex; align-items: center; gap: 6px; padding: 6px 12px;
-  font-family: var(--mono); font-size: 11.5px; color: var(--muted);
+  display: flex; align-items: center; gap: 6px; padding: 7px 12px;
+  font-family: var(--mono); font-size: 12.5px; color: var(--text);  /* 2026-11-03 验收定版:标题黑字提权 */
   cursor: pointer; user-select: none;
 }
 .compact-head:hover { background: #f1f4fa; }
