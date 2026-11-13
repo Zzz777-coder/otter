@@ -352,6 +352,7 @@ class AgentLoop:
         conversation_id: int | None = None,  # v5(2026-09-22):GUI 多会话落库用;REPL 不传=行为不变
         plan_context: str = "",  # Plan Mode v2(2026-09-23):采纳的计划注入 system(执行模式跑)
         cancel_event: asyncio.Event | None = None,  # 2026-09-24:协作式取消(GUI 停止键/超时器注入)
+        step_recorder=None,  # 2026-11-14 长线任务:每步工具轮收尾的位点记录回调 (step, messages, state)
     ) -> AgentResult:
         # 2026-09-24 运行中取消:此前只能硬抛(GUI fut.cancel / REPL Ctrl+C
         # 的 KeyboardInterrupt),在途工具被硬切、终态语义混乱(failed/interrupted 混用);
@@ -857,6 +858,14 @@ class AgentLoop:
                         f"检测到同一工具调用({tc.name})以相同参数连续执行 {_REPEAT_LIMIT} 次,已终止以防止循环。",
                         STOP_REPEATED, step, model_calls, total_tool_calls, usage or ModelUsage(),
                     )
+            # 2026-11-14 长线任务步级位点:工具轮全部收尾=步边界,消息序列此刻协议
+            # 合法(尾部为 tool 结果),回调外部位点记录器落盘;异常静默隔离——
+            # 位点写失败只损失可恢复性,不得反噬正在执行的任务主流程
+            if step_recorder is not None:
+                try:
+                    await step_recorder(step, messages, state)
+                except Exception:
+                    pass
 
         # 收尾专用步:零工具表,从结构上杜绝再调工具(+1 收尾步)
         # 2026-09-23 套件化:文案移至 prompts.py(文案不变)

@@ -19,6 +19,13 @@ from otter.repl import run_repl, run_single
 
 
 def main() -> int:
+    # 2026-11-14 长线任务子命令:otter task start/list/resume——在顶层 argparse
+    # 之前按首参数分流,不与 -p/--gui 等既有参数面耦合(子命令自带独立解析与装配)
+    if len(sys.argv) > 1 and sys.argv[1] == "task":
+        from otter.longtask import run_task_cli
+
+        return run_task_cli(sys.argv[2:])
+
     parser = argparse.ArgumentParser(prog="otter", description="otter — 轻量本地通用 AI 助手(编码/文件/命令/日常)")
     parser.add_argument("--version", action="version", version=f"otter {__version__}",
                         help="显示版本号并退出(2026-09-29 P1:版本单源=__init__.__version__)")
