@@ -191,7 +191,9 @@ class OtterWebGui:
         self._js("onBackendReady", {"model": self.config.model, "conversations": convs})
 
     async def _conv_payload(self) -> list[dict]:
-        convs = await self.store.list_conversations()
+        # 2026-11-04 limit 50→200:GAIA 全量评测导入 127 条会话后,默认 50 会把
+        # 列表截断(含原有日常会话被挤出),侧栏需要看到全部会话
+        convs = await self.store.list_conversations(limit=200)
         # 2026-09-23 历史排版要求:副行 =「9月23日 19:35 · 3 轮对话」
         out = []
         for c in convs:
@@ -1168,8 +1170,12 @@ def _runs_rows(gui: "OtterWebGui", db_path: Path | None = None) -> list[dict]:
                 "label": label, "kind": kind, "done": done,
                 "count": g["count"],
                 "time": time.strftime("%m月%d日 %H:%M", time.localtime(g["last_ts"])).lstrip("0"),
+                "_ts": g["last_ts"],  # 2026-11-04 新增:数值时间戳,专供下行排序使用
             })
-        out.sort(key=lambda r: r["time"], reverse=True)  # 按最后活动倒序(粗粒度字符串序即可)
+        # 2026-11-04 修排序 bug:原以格式化时间字符串作排序键,而字符串经 lstrip("0")
+        # 美化后("09月29日"→"9月29日")字典序 "9月29日" > "11月04日",倒序时 9 月的
+        # 旧记录全部浮到 11 月之前;改为按数值时间戳倒序,保证越晚的排越前
+        out.sort(key=lambda r: r["_ts"], reverse=True)
         return out[:200]
     except sqlite3.Error:
         return []

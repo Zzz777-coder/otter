@@ -369,6 +369,9 @@ body {
 }
 #send:hover { background: var(--accent-hover); }
 #send:disabled { background: var(--border-strong); cursor: default; }
+/* 2026-11-13 中断重发:中断态发送键换橙底+虚线环,一眼可辨"这次点的是重发" */
+#send.retry { background: #d97a22; outline: 1.5px dashed rgba(217, 122, 34, 0.55); outline-offset: 2px; }
+#send.retry:hover { background: #c26a15; }
 
 /* 2026-09-23 用户要求改版:Act/Plan 单键 → 「普通/计划」二选一分段控件(状态类由 onMode 切换) */
 #modeSwitch {

@@ -312,3 +312,23 @@ def test_bash_write_detection_still_catches_writes():
     assert _bash_writes_files("touch a.txt")
     assert _bash_writes_files("sed 's/a/b/' -i file")
     assert _bash_writes_files("pip install requests")
+
+
+# ── 2026-11-07 空轮兜底收口:二次空响应占位(推理模型思考耗尽输出预算) ──
+
+def test_empty_response_twice_gives_placeholder():
+    """两次空响应(重问一次后仍空)→ 不再无声空白:final=占位文案且占位 assistant 落库。"""
+    adapter = FakeAdapter([
+        ModelResponse(content="", usage=ModelUsage(10, 1)),   # 第一次:空 → 注入重问
+        ModelResponse(content="", usage=ModelUsage(10, 1)),   # 第二次:仍空 → 占位收口
+    ])
+    loop, store = _loop(adapter)
+    result = asyncio.run(loop.run([], Message(role="user", content="t"), run_id=1))
+    assert result.ok and result.stop_reason == STOP_FINAL
+    assert "未给出正文" in result.final_text            # 占位文案可读(不再是空串)
+    assert result.model_calls == 2                       # 兜底重问恰好 1 次,未死循环
+    # 占位 assistant 已落历史(实时显示与会话回放一致)
+    assert store.messages[-1].role == "assistant" and "未给出正文" in store.messages[-1].content
+    assert store.run_status == ("completed", STOP_FINAL)
+    # 消息序列:user → assistant(空) → user(重问) → assistant(空) → assistant(占位)
+    assert [m.role for m in store.messages] == ["user", "assistant", "user", "assistant", "assistant"]

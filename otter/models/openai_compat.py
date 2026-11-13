@@ -106,6 +106,16 @@ class OpenAICompatAdapter:
                     miss = chunk.usage.model_extra.get("prompt_cache_miss_tokens")
                 usage.cache_hit_tokens = hit
                 usage.cache_miss_tokens = miss
+                # 2026-11-07 思考 token 分账:DeepSeek 在 completion_tokens_details.
+                # reasoning_tokens 回报思考量(计入 output 却不产生正文,Trace 需
+                # 单独可见);官方 SDK 已声明该子对象,未经声明的变体走 model_extra
+                # 兜底;不支持的厂商保持 None("未知即 None"纪律)
+                details = getattr(chunk.usage, "completion_tokens_details", None)
+                rt = getattr(details, "reasoning_tokens", None) if details is not None else None
+                if rt is None and getattr(chunk.usage, "model_extra", None):
+                    d2 = chunk.usage.model_extra.get("completion_tokens_details") or {}
+                    rt = d2.get("reasoning_tokens")
+                usage.reasoning_tokens = rt
             if not chunk.choices:
                 continue
             choice = chunk.choices[0]
@@ -114,6 +124,19 @@ class OpenAICompatAdapter:
             delta = choice.delta
             if delta is None:
                 continue
+            # 2026-11-07 推理模型思考流(deepseek-flash 等):思考经扩展字段
+            # reasoning_content(OpenRouter 等变体名为 reasoning)流出,SDK 未
+            # 声明故落在 model_extra(与下方 usage 的 cache 字段同款兼容读法)。
+            # 思考不是正文——混入会污染回复文本与工具参数解析,读取后直接丢弃;
+            # 静默期 UI 已有"正在思考中"占位,无需额外通道。空轮(思考耗尽输出
+            # 预算、正文为空)由 loop 层兜底重问(见 loop.py 2026-11-07)。
+            _reasoning = (
+                getattr(delta, "reasoning_content", None)
+                or (getattr(delta, "model_extra", None) or {}).get("reasoning_content")
+                or (getattr(delta, "model_extra", None) or {}).get("reasoning")
+            )
+            if _reasoning and delta.content is None:
+                continue  # 纯思考帧:显式跳过,不落入下方 content 分支
             if delta.content:
                 content_parts.append(delta.content)
                 if on_text_delta:

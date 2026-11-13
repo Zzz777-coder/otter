@@ -39,7 +39,9 @@ def convert(parquet_path: str) -> list[dict]:
             "id": f"gaia-l{level}-{str(row['task_id'])[:8]}",
             "category": f"gaia-L{level}",  # 报告按 Level 天然分组
             "prompt": str(row["Question"]).strip() + SUFFIX,
-            "max_steps": 30,  # GAIA 多步(检索+读页+计算),自建集默认 12 不够
+            # 2026-11-03 上调 30→40:冒烟 10 题中 3 个失败里有 2 个是 30 步卡死(GAIA 长任务),
+            # 自建集默认 12 更不够,GAIA 多步(检索+读页+计算)需要更多步数预算
+            "max_steps": 40,
             "checks": [{"type": "gaia_answer", "answer": str(row["Final answer"])}],
             "probe": False,
         })

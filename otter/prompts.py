@@ -129,6 +129,14 @@ EMPTY_FINAL_RETRY_MESSAGE = (
     "可直接展示给用户的最终回答;不要只输出内部思考。"
 )
 
+# 2026-11-07 二次空轮占位:空响应重问(EMPTY_FINAL_RETRY_MESSAGE)一次后仍无
+# 正文——此前 final=空串以 completed 收尾,GUI 表现为无声空白。改为给出可读
+# 解释并落库(回放一致);根因多为推理模型(deepseek-flash 等)思考耗尽输出预算
+EMPTY_FINAL_PLACEHOLDER = (
+    "(模型本轮仅产生内部思考、未给出正文,自动重问后仍为空。"
+    "可直接重发该问题,或更换非推理模型后重试。)"
+)
+
 TEXTUAL_TOOL_CALL_RETRY_MESSAGE = (
     "上一条模型响应把工具调用协议作为普通文本输出,系统不会执行这类文本。"
     "如需调用工具,必须使用结构化 tool_calls;否则请直接给出一条完整、可展示给用户的"

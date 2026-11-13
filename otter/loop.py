@@ -31,6 +31,7 @@ from otter.prompts import (  # 2026-09-23 提示词套件重构:全部话术单�
     BASE_SYSTEM,
     EDIT_HINT_DIFF,
     EDIT_HINT_WHOLE,
+    EMPTY_FINAL_PLACEHOLDER,  # 2026-11-07:二次空轮占位文案(见 FINAL 分支)
     EMPTY_FINAL_RETRY_MESSAGE,
     MAX_STEPS_FINAL_MESSAGE,
     TEXTUAL_TOOL_CALL_RETRY_MESSAGE,
@@ -668,6 +669,15 @@ class AgentLoop:
                 await self.store.save_checkpoint(run_id, user_message.content or "", "FINISHED")
                 await self.store.finish_run(run_id, "completed", STOP_FINAL)
                 final = resp.content or ""
+                # 2026-11-07 二次空轮占位:重问(EMPTY_FINAL_RETRY)一次后仍无正文,
+                # 此前 final=空串无声收尾,GUI 表现为空白回复。改为落占位 assistant
+                # 消息(历史回放与实时显示一致);根因多为推理模型思考耗尽输出预算
+                if not final.strip():
+                    final = EMPTY_FINAL_PLACEHOLDER
+                    _ph = Message(role="assistant", content=final)
+                    messages.append(_ph)
+                    await self.store.append_message(_ph, seq, run_id, conversation_id)
+                    seq += 1
                 if reflect_note:
                     final += f"\n{reflect_note}"
                 return AgentResult(True, final, STOP_FINAL, step, model_calls, total_tool_calls, usage or ModelUsage())

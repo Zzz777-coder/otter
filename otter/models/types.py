@@ -49,6 +49,9 @@ class ModelUsage:
     # 沿用"未知即 None"纪律——不支持的厂商保持 None,不伪装成 0
     cache_hit_tokens: int | None = None
     cache_miss_tokens: int | None = None
+    # 2026-11-07 推理模型思考分账(deepseek-flash 等):思考 token 计入
+    # output 却不产生正文,Trace 分账需要单独可见;未知厂商保持 None
+    reasoning_tokens: int | None = None
 
     def add(self, other: "ModelUsage") -> None:
         # 累加时保持"未知即 None"语义:任一侧未知,和也未知
@@ -64,6 +67,11 @@ class ModelUsage:
             self.cache_hit_tokens = None
         else:
             self.cache_hit_tokens += other.cache_hit_tokens
+        # 2026-11-07:思考 token 累加同纪律(未知即 None)
+        if self.reasoning_tokens is None or other.reasoning_tokens is None:
+            self.reasoning_tokens = None
+        else:
+            self.reasoning_tokens += other.reasoning_tokens
 
 
 @dataclass

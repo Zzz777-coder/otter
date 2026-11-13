@@ -134,6 +134,9 @@ window.otterUI = {
       if (rawBuf.trim() && currentChunk) renderMarkdown(currentChunk, rawBuf);
       rawBuf = ""; currentChunk = null; ensureThinking(); meta("system", `${p.via ? "🦦" + p.via + " · " : ""}step ${p.step}${p.mode === "plan" ? " · PLAN" : ""}`);
     }
+    // 2026-11-07 空轮兜底可见化:推理模型仅思考未出正文、后端注入重问消息时,
+    // 过程日志给一行提示——否则 GUI 长时间静默,用户不知道发生过自动重问
+    else if (type === "MODEL_EMPTY_RETRY") { meta("system", `🤔 本轮仅有思考未出正文,已自动重问(step ${p.step})`); }
     // 2026-10-25 子代理三段式卡片(用户要求):派出横幅(任务原文)→ 下方实时
     // "处理中"步骤列表 → 完成后直接给出结论;过程事件按 via+run_id 归组进卡
     else if (type === "SUBAGENT_STARTED") { subCardOpen(p); }
@@ -215,6 +218,7 @@ window.otterUI = {
     meta("ok", `✔ ${payload.summary}`);
     flushRunFiles();  // 2026-09-29 终版:多个文件统一放在任务最后输出
     setBusy(false);
+    retryText = null; setRetryUI();  // 2026-11-13 中断重发:成功收口清重发态
     railDot("runs", true);  // 2026-09-24 rail 徽标:run 落地,runs 键亮点(切页即清)
   },
   onError(text) {
@@ -223,6 +227,7 @@ window.otterUI = {
     meta("err", `❌ 出错:${text}`);
     flushRunFiles();  // 2026-09-29:失败也把已产生的文件如实列出
     setBusy(false);
+    retryText = lastUserText || null; setRetryUI();  // 2026-11-13 中断重发:失败后发送键变重发
     railDot("runs", true);  // 2026-09-24 rail 徽标:失败也是新历史
   },
   onStopped() {
@@ -231,6 +236,7 @@ window.otterUI = {
     meta("system", "⏹ 已停止");
     flushRunFiles();  // 2026-09-29:中断也把已产生的文件如实列出
     setBusy(false);
+    retryText = lastUserText || null; setRetryUI();  // 2026-11-13 中断重发:手动停止同样可一键重发
     railDot("runs", true);  // 2026-09-24 rail 徽标:中断也是新历史
   },
   onConversations(convs) { renderConvs(convs); },
@@ -284,6 +290,14 @@ window.otterUI = {
       }
     }
     finalizeAssistant();  // 回放收尾:最后一块落定
+    // 2026-11-13 中断重发:回放末尾是未回答的 user 消息(run 失败/被停的现场)→
+    // 进会话即置重发态,原文取该条消息(覆盖重启 GUI 后回到中断会话的场景)
+    const lastMsg = messages[messages.length - 1];
+    if (lastMsg && lastMsg.role === "user" && (lastMsg.content || "").trim()) {
+      lastUserText = lastMsg.content;
+      retryText = lastUserText;
+    } else { retryText = null; }
+    setRetryUI();
     scrollBottom();
   },
 };
@@ -1023,9 +1037,28 @@ function railDot(page, on) {
 // ── 交互 ─────────────────────────────────────────────────────────
 const ICON_SEND = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z"/><path d="m21.854 2.147-10.94 10.939"/></svg>';
 const ICON_STOP = '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" stroke="none"><rect width="14" height="14" x="5" y="5" rx="2.5"/></svg>';
+// 2026-11-13 中断重发(lucide rotate-ccw,ISC,与现有图标同源):中断态发送键变重发键
+const ICON_RETRY = '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>';
+
+// 2026-11-13 中断重发:retryText 非空 = 当前会话有未完成的提问(run 失败/被停,
+// 或进入历史会话时末尾是未回答的 user 消息)。此时空闲态发送键变「重新发送」;
+// 输入框有新内容则优先按新内容发(用户改问),为空则回填原文。纯前端状态机,后端不动。
+let retryText = null;
+let lastUserText = "";  // 本会话最近一次提交的问题(onHistory 回放时同步)
+function setRetryUI() {
+  sendBtn.classList.toggle("retry", !!retryText);
+  if (!busy) {  // busy 态图标由 setBusy 管,这里只管空闲态外观
+    sendBtn.innerHTML = retryText ? ICON_RETRY : ICON_SEND;
+    sendBtn.title = retryText ? "重新发送" : "发送";
+  }
+}
 sendBtn.addEventListener("click", () => {
   if (busy) { window.pywebview.api.stop_task(); }
-  else { submit(); }
+  else {
+    // 2026-11-13 中断重发:输入框为空且有待重发原文 → 回填后走常规 submit
+    if (retryText && !input.value.trim()) input.value = retryText;
+    submit();
+  }
 });
 
 // 2026-09-23 用户要求改版:「普通/计划」分段控件——点已在激活态的段无操作,
@@ -1039,6 +1072,9 @@ document.querySelectorAll(".seg-btn").forEach((b) => {
 async function submit() {
   const text = input.value.trim();
   if (!text || busy) return;
+  lastUserText = text;  // 2026-11-13 中断重发:记住本轮问题,失败/停止时作为重发原文
+  retryText = null;  // 2026-11-13 中断重发:新提交即清旧中断态
+  setRetryUI();
   input.value = "";
   input.style.height = "auto";
   addUser(text);
@@ -1053,6 +1089,8 @@ async function submit() {
     (window.__errLog = window.__errLog || []).push("submit: " + String(err && err.stack || err));
     setBusy(false);
     hideThinking();
+    retryText = lastUserText || null;  // 2026-11-13 中断重发:任务未达后端也算中断,给重发
+    setRetryUI();
   }
 }
 
@@ -1166,6 +1204,7 @@ $("#convSearch").addEventListener("input", () => renderConvs(lastConvs));
 
 $("#newConv").addEventListener("click", async () => {
   await window.pywebview.api.new_conversation();
+  retryText = null; lastUserText = ""; setRetryUI();  // 2026-11-13 中断重发:新会话清中断态
   thread.innerHTML = "";
   currentAssistant = null;
   procLog = null;  // 2026-10-25 同 onHistory:清屏同步断过程线与子代理卡片
