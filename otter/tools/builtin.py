@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
+import signal
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +25,27 @@ def truncate(text: str, head: int = _HEAD, tail: int = _TAIL) -> str:
         return text
     omitted = len(text) - head - tail
     return f"{text[:head]}\n\n……[otter] 中间省略 {omitted} 字符(完整原文 M2 起可经 evidence_read 取回)\n\n{text[-tail:]}"
+
+
+async def reap_process_group(proc: asyncio.subprocess.Process) -> None:
+    """整组杀掉并收尸(2026-11-13 挂死修复)。
+
+    只杀直接子进程会漏掉它再派生的后台进程:漏网的孤儿继承管道写端且不关闭,
+    读端等 EOF 永远等不到,曾把整轮评测进程拖挂。配合 spawn 侧的
+    start_new_session=True,子进程组组长即 proc.pid,killpg 一次收割整棵
+    进程树,再 wait 收尸不留僵尸。"""
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        # 组已消失(进程先退了)或权限不足:退回单杀;进程已死则静默
+        try:
+            proc.kill()
+        except ProcessLookupError:
+            pass
+    try:
+        await proc.wait()
+    except ProcessLookupError:
+        pass
 
 
 class BashTool(Tool):
@@ -45,18 +68,25 @@ class BashTool(Tool):
             return "[otter] 错误:command 为空"
         try:
             # 资源防线之一:30s 超时,防弱模型发出交互式/挂死命令拖垮整个 Run
+            # 2026-11-13 挂死修复:命令放进独立进程组(组长=proc.pid),超时才能
+            # killpg 整组收割——此前只杀直接子进程,命令派生的后台进程漏成孤儿,
+            # 它们继承的管道写端不关,读端等不到 EOF 曾拖挂整个评测
             proc = await asyncio.create_subprocess_shell(
                 command,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 cwd=str(Path.cwd()),
+                start_new_session=True,
             )
             try:
                 stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=30.0)
             except asyncio.TimeoutError:
-                proc.kill()
-                await proc.wait()
+                await reap_process_group(proc)
                 return f"[otter] 错误:命令超过 30s 超时被终止:{command}"
+            except asyncio.CancelledError:
+                # 外部中断(整轮被取消/退出)同样整组收割,否则漏孤儿悬死管道
+                await reap_process_group(proc)
+                raise
             out = stdout.decode("utf-8", errors="replace")
             err = stderr.decode("utf-8", errors="replace")
             parts = [f"exit_code: {proc.returncode}"]

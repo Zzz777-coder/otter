@@ -116,15 +116,17 @@ def open_artifact(artifact_id: str, how: str = "open") -> str:
     if target is None or not target.is_file():
         return f"[otter] 产物不存在:{artifact_id}"
     try:
+        # 2026-11-13 挂死修复:三通道加超时兜底——OS/CLI 命令万一卡死不让调用方无限等,
+        # 超时走既有 except 返回失败文案
         if how == "finder":
-            subprocess.run(["open", "-R", str(target)], check=False)
+            subprocess.run(["open", "-R", str(target)], check=False, timeout=10)
         elif how == "vscode":
             code = shutil.which("code")
             if code is None:
                 return "[otter] 未找到 code 命令(需装 VS Code CLI);已改用系统默认应用打开"
-            subprocess.run([code, str(target)], check=False)
+            subprocess.run([code, str(target)], check=False, timeout=10)
         else:
-            subprocess.run(["open", str(target)], check=False)
+            subprocess.run(["open", str(target)], check=False, timeout=10)
         return f"[otter] 已打开 {target.name}({how})"
     except Exception as exc:
         return f"[otter] 打开失败:{type(exc).__name__}: {exc}"

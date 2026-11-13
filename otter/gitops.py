@@ -16,13 +16,23 @@ _MARKER = "[otter]"
 
 async def _git(cwd: Path, *args: str) -> tuple[int, str]:
     # 修正(2026-09-22):改用 exec 形式——shell 拼接会让含空格/中文的 commit 消息被拆参,提交静默失败
+    # 2026-11-13 挂死修复:git 放独立进程组,超时整组收割再收尸——此前超时只抛
+    # 异常不清理,卡住的 git 进程连同管道写端漏成孤儿,读端等不到 EOF 会拖挂调用方;
+    # 超时改按退出码 124 返回,调用方走既有"非零即跳过/拒绝"分支,行为不放大
+    from otter.tools.builtin import reap_process_group
+
     proc = await asyncio.create_subprocess_exec(
         "git", *args,
         cwd=str(cwd),
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.STDOUT,
+        start_new_session=True,
     )
-    out, _ = await asyncio.wait_for(proc.communicate(), timeout=15)
+    try:
+        out, _ = await asyncio.wait_for(proc.communicate(), timeout=15)
+    except asyncio.TimeoutError:
+        await reap_process_group(proc)
+        return 124, "git 命令超时(15s)已整组终止,本步按失败处理"
     return proc.returncode or 0, out.decode("utf-8", errors="replace").strip()
 
 

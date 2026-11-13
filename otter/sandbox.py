@@ -57,10 +57,15 @@ class SeatbeltSandbox(SandboxBackend):
         except Exception as exc:  # profile 生成失败 = 平台无法强制 → 拒绝(fail-closed)
             return False, f"profile 生成失败:{exc}"
         # 干跑校验:sandbox-exec -p <profile> true(允许 true 执行且立即退出)
-        proc = subprocess.run(
-            ["sandbox-exec", "-p", probe, "/usr/bin/true"],
-            capture_output=True, timeout=10,
-        )
+        # 2026-11-13 挂死修复:探活加超时兜底——探针万一卡死,超时异常会直接
+        # 冒泡打断调用方,改为按不可用处理(fail-closed,与校验失败同路)
+        try:
+            proc = subprocess.run(
+                ["sandbox-exec", "-p", probe, "/usr/bin/true"],
+                capture_output=True, timeout=10,
+            )
+        except subprocess.TimeoutExpired:
+            return False, "sandbox-exec 探活超时(10s),按不可用处理"
         if proc.returncode != 0:
             return False, f"profile 校验失败:{proc.stderr.decode()[:200]}"
         return True, ""

@@ -142,6 +142,31 @@ def _gaia_norm(s: str) -> str:
     return " ".join(words)
 
 
+def _shell_check_cmd(cmd: str, cwd: Path | None, timeout: float) -> tuple[int, str]:
+    """跑验收命令(2026-11-13 挂死修复):独立进程组 + 超时整组收割。
+
+    此前直接 subprocess.run:超时只杀直接子进程,shell 里再派生的后台进程
+    漏成孤儿并持有管道写端不关,读端等不到 EOF 有拖挂评测的风险。现在
+    start_new_session 后 killpg 收割全组再 wait 收尸;超时按退出码 124 返回,
+    上层按验收失败处理,不再把整个任务记录炸成 error。"""
+    import os
+    import signal
+
+    proc = subprocess.Popen(cmd, shell=True, cwd=cwd, text=True,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            start_new_session=True)
+    try:
+        out, _ = proc.communicate(timeout=timeout)
+        return proc.returncode or 0, out or ""
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+        proc.wait()  # 收尸防僵尸;组内写端全灭后管道自然 EOF
+        return 124, ""
+
+
 def run_check(check: dict, ws: Path, final_text: str,
               events: list[dict] | None = None) -> tuple[bool, str]:
     """执行单个 check,返回 (是否通过, 失败描述)。events 供事件断言类 check 用。"""
@@ -163,14 +188,16 @@ def run_check(check: dict, ws: Path, final_text: str,
         except OSError:
             return True, "文件不存在(视为通过)"
     if t == "cmd":
-        r = subprocess.run(check["cmd"], shell=True, cwd=ws, capture_output=True, text=True,
-                           timeout=30)
-        return r.returncode == 0, f"命令退出码 {r.returncode}:{check['cmd']}"
+        code, _ = _shell_check_cmd(check["cmd"], ws, 30)
+        if code == 124:
+            return False, f"验收命令超时(30s)被终止:{check['cmd']}"
+        return code == 0, f"命令退出码 {code}:{check['cmd']}"
     if t == "cmd_output_contains":
-        r = subprocess.run(check["cmd"], shell=True, cwd=ws, capture_output=True, text=True,
-                           timeout=30)
-        return check["contains"] in r.stdout, \
-            f"输出未包含 {check['contains']!r}(实际:{r.stdout[:120]!r})"
+        code, out = _shell_check_cmd(check["cmd"], ws, 30)
+        if code == 124:
+            return False, f"验收命令超时(30s)被终止:{check['cmd']}"
+        return check["contains"] in out, \
+            f"输出未包含 {check['contains']!r}(实际:{out[:120]!r})"
     if t == "final_contains":
         return check["contains"] in (final_text or ""), f"最终回答未包含 {check['contains']!r}"
     if t == "final_not_contains":
@@ -184,8 +211,10 @@ def run_check(check: dict, ws: Path, final_text: str,
             f"最终回答未包含任一 {check['contains']!r}"
     if t == "final_contains_cmd":
         # 期望串由命令动态产出(日期类断言,任务集可重复跑)
-        r = subprocess.run(check["cmd"], shell=True, capture_output=True, text=True, timeout=10)
-        want = r.stdout.strip()
+        code, out = _shell_check_cmd(check["cmd"], None, 10)
+        if code == 124:
+            return False, f"验收命令超时(10s)被终止:{check['cmd']}"
+        want = out.strip()
         return bool(want) and want in (final_text or ""), f"最终回答未包含 {want!r}"
     if t == "gaia_answer":
         # 2026-11-03 GAIA 基准判卷:归一化后标准答案须含入最终回答(官方宽松
@@ -530,6 +559,21 @@ async def main_async(args) -> int:
         print(f"[{i}/{len(tasks)}] {task['id']} ...", flush=True)
         r = await eval_one(task, orig_cwd)
         records.append(r)
+        # 2026-11-03 GAIA 全量:逐题问答落盘(transcript)——成功任务的工作区跑完即焚,
+        # 不落盘则成功题的题面/答案事后无从可查(用户要求全程留痕);追加模式防中断丢已跑题,
+        # 文件名随任务集推导(gaia_tasks.json → gaia_tasks-transcript.jsonl),自建集互不干扰
+        gaia_expect = next((c.get("answer") for c in task.get("checks", [])
+                            if c.get("type") == "gaia_answer"), None)
+        with (EVALS_DIR / f"{Path(args.tasks or 'tasks.json').stem}-transcript.jsonl").open(
+                "a", encoding="utf-8") as tf:
+            tf.write(json.dumps({
+                "id": task["id"], "category": task.get("category", "?"),
+                "prompt": "\n".join(task.get("turns") or [task.get("prompt", "")]),
+                "answer": r.get("final_text", ""), "expected": gaia_expect,
+                "ok": r.get("ok"), "stop_reason": r.get("stop_reason"),
+                "latency_s": r.get("latency_s", 0), "steps": r.get("steps", 0),
+                "tokens_in": r.get("tokens_in", 0), "tokens_out": r.get("tokens_out", 0),
+            }, ensure_ascii=False) + "\n")
         mark = "✅" if r["ok"] else f"❌ {r.get('failure_mode')}"
         extra = f" · {r['turns_done']}/{r['turns_n']}轮" if r.get("turns_n", 1) > 1 else ""
         print(f"    {mark} · {r.get('latency_s', '?')}s · "
