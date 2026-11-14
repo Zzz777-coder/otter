@@ -88,7 +88,18 @@ async def run(mode: str, limit: int) -> dict:
 
     # 消融开关:lexical 轮不注入 embed → doc_hybrid_search 走纯 FTS5;
     # hybrid 轮按环境构造 Ollama bge-m3 客户端(与生产 doc_search 同路径)
-    embed = build_embed_client_from_env() if mode in ("hybrid", "hybrid_rerank") else None
+    embed = build_embed_client_from_env() if mode in ("hybrid", "hybrid_rerank", "hybrid_rewrite") else None
+
+    # 2026-11-14 查询改写消融新增:注入生产 build_rewrite_fn_from_env(读
+    # OTTER_QUERY_REWRITE_MODEL/BASE_URL/API_KEY,未配或失败退原查询)——
+    # 走同一 rewrite_query 管线量化"检索前 LLM 变体扩召回"的净贡献
+    rewrite_fn = None
+    if mode == "hybrid_rewrite":
+        from otter.rag import build_rewrite_fn_from_env
+
+        rewrite_fn = build_rewrite_fn_from_env()
+        if rewrite_fn is None:
+            raise SystemExit("hybrid_rewrite 需要 OTTER_QUERY_REWRITE_MODEL(及 BASE_URL/API_KEY)")
 
     # 2026-10-28 rerank 消融新增:本地 CrossEncoder(bge-reranker-v2-m3,与
     # 生产规划的硅基流动 bge-reranker 同款)注入为 rerank_fn,走生产 rerank_hits
@@ -115,8 +126,10 @@ async def run(mode: str, limit: int) -> dict:
         positives = {pid: manifest[pid] for pid in pos_by_qid.get(qid, set())
                      if pid in manifest}
         # 2026-10-28 rerank 消融:rerank_fn 注入(未注入轮传 None,行为与之前一致)
+        # 2026-11-14 改写消融:rewrite_fn 同口径注入
         hits = await doc_hybrid_search(DOCS, text, limit=limit,
-                                       embed_client=embed, rerank_fn=rerank_fn)
+                                       embed_client=embed, rerank_fn=rerank_fn,
+                                       rewrite_fn=rewrite_fn)
         rank = None  # 首个命中 positive 的名次(1-based)
         hit_pids = set()
         for pos, h in enumerate(hits, 1):
@@ -151,7 +164,7 @@ async def run(mode: str, limit: int) -> dict:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--prepare", action="store_true")
-    ap.add_argument("--mode", choices=["lexical", "hybrid", "hybrid_rerank"])
+    ap.add_argument("--mode", choices=["lexical", "hybrid", "hybrid_rerank", "hybrid_rewrite"])
     ap.add_argument("--limit", type=int, default=5)
     a = ap.parse_args()
     if a.prepare:

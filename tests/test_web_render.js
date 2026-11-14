@@ -255,14 +255,16 @@ otterUI2.onEvent({ type: "CONTEXT_COMPACTED", covered: 14, compressions: 2,
 const ccard = threadEl.children.find((c) => c._cl.has("compact-card"));
 check("CONTEXT_COMPACTED 渲染收起卡(一行)", ccard !== undefined
       && textOf(ccard.querySelector(".compact-head")).includes("上下文已压缩"));
-check("默认收起(无 open)", !!ccard && !ccard._cl.has("open"));
-ccard && ccard.querySelector(".compact-head").onclick();
-check("点击一行展开(open)", !!ccard && ccard.classList.contains("open"));
-check("展开后含当前目标与条目", !!ccard && textOf(ccard).includes("修复登录超时")
+// 2026-11-14 断言更新:压缩卡 f1b9ce7 起默认展开(收起成一行灰字易被长回复刷屏
+// 错过,2026-11-03 用户要求),点击 head 仍可收起/再展开,交互不变只翻转默认态
+check("默认展开(有 open)", !!ccard && ccard._cl.has("open"));
+check("卡内含当前目标与条目", !!ccard && textOf(ccard).includes("修复登录超时")
       && textOf(ccard).includes("已定位 auth.py 根因") && textOf(ccard).includes("补回归测试"));
 check("一行含次数与覆盖数", !!ccard && textOf(ccard).includes("第 2 次") && textOf(ccard).includes("14"));
 ccard && ccard.querySelector(".compact-head").onclick();
-check("再点收起", !!ccard && !ccard.classList.contains("open"));
+check("点击一行收起", !!ccard && !ccard.classList.contains("open"));
+ccard && ccard.querySelector(".compact-head").onclick();
+check("再点展开", !!ccard && ccard.classList.contains("open"));
 const beforeCC = plogMetas();
 otterUI2.onEvent({ type: "CONTEXT_COMPACTED", covered: 3, compressions: 1 });
 check("旧形态(无 summary)退回提示行,不建卡",
