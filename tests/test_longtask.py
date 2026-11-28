@@ -196,3 +196,89 @@ def test_cli_list_empty_and_with_rows(tmp_path, monkeypatch, capsys):
     assert run_task_cli(["list"]) == 0
     out = capsys.readouterr().out
     assert "演示任务" in out and "99999999" in out
+
+
+# ── 2026-11-28 位点增量格式(v2 base+delta):往返等价 / v1 兼容 / 损坏回退 ──
+
+def test_step_checkpoint_delta_roundtrip_and_v1_compat(tmp_path):
+    """增量位点读回=base全量+delta拼接,等价全量;v1 旧格式(无 format 字段)照读。"""
+    import json as _json
+
+    store = LongTaskStore(tmp_path / "longtasks")
+    tid = "b" * 32
+    m1 = [Message(role="user", content="u1"),
+          Message(role="assistant", content="", tool_calls=[ToolCall(id="c1", name="echo", arguments={})]),
+          Message(role="tool", content="t1", tool_call_id="c1", name="echo")]
+    m2 = m1 + [Message(role="assistant", content="a2")]
+    m3 = m2 + [Message(role="assistant", content="a3")]
+    save_step_checkpoint(store, tid, 1, 1, "目标", m1, SummaryState())
+    save_step_checkpoint(store, tid, 2, 2, "目标", m2, SummaryState())
+    save_step_checkpoint(store, tid, 3, 3, "目标", m3, SummaryState())
+
+    loaded3 = load_step_checkpoint(store, tid, "steps/000003.json")
+    assert loaded3 is not None
+    assert [m.content for m in loaded3[0]] == ["u1", "", "t1", "a2", "a3"]
+    d3 = _json.loads((tmp_path / "longtasks" / tid / "steps" / "000003.json").read_text(encoding="utf-8"))
+    assert d3["format"] == "delta" and d3["base_count"] == 3 and d3["base"] == "steps/000001.json"
+    assert len(d3["messages"]) == 2                        # 只存了相对 base 的增量尾部(a2/a3)
+
+    v1 = {"version": 1, "task_id": tid,
+          "messages": [{"role": "user", "content": "旧任务消息"}], "summary_state": None}
+    (tmp_path / "longtasks" / tid / "steps" / "000099.json").write_text(
+        _json.dumps(v1, ensure_ascii=False), encoding="utf-8")
+    got = load_step_checkpoint(store, tid, "steps/000099.json")
+    assert got is not None and got[0][0].content == "旧任务消息"
+
+
+def test_step_checkpoint_delta_base_missing(tmp_path):
+    """delta 的 base 文件丢失 → 判损坏返回 None(由恢复侧回退,不拼错数据)。"""
+    store = LongTaskStore(tmp_path / "longtasks")
+    tid = "c" * 32
+    m1 = [Message(role="user", content="u1"), Message(role="assistant", content="a1")]
+    m2 = m1 + [Message(role="assistant", content="a2")]
+    save_step_checkpoint(store, tid, 1, 1, "目标", m1, SummaryState())
+    save_step_checkpoint(store, tid, 2, 2, "目标", m2, SummaryState())
+    (tmp_path / "longtasks" / tid / "steps" / "000001.json").unlink()
+    assert load_step_checkpoint(store, tid, "steps/000002.json") is None
+
+
+def test_resume_falls_back_when_latest_checkpoint_corrupt(tmp_path, monkeypatch):
+    """恢复回退:最新位点损坏(被删)→自动回退次新位点重放,任务仍到终态且产物正确。"""
+    monkeypatch.chdir(tmp_path)
+
+    async def _scenario():
+        store = Store()
+        await store.open()
+        ts = LongTaskStore()
+        rec = ts.create("写三份周报", "2" * 32, os.getpid())
+
+        adapter1 = FakeAdapter([
+            _write_call("c1", "out/w1.txt", "v1"),
+            _write_call("c2", "out/w2.txt", "v2"),
+        ])
+        r1 = await run_long_task(_build_loop(adapter1, store), store, ts, rec.task_id, max_steps=10)
+        assert r1.ok is False
+        rec_now = ts.load_all()[rec.task_id]
+        assert rec_now.step_cursor == 2
+        rec_now.pid = 0
+        ts.append(rec_now)
+        (ts.task_dir(rec.task_id) / "steps" / "000002.json").unlink()   # 模拟最新位点损坏
+
+        adapter2 = FakeAdapter([
+            _write_call("c2b", "out/w2.txt", "v2"),     # 从步1位点重放步2(写覆盖幂等)
+            _write_call("c3", "out/w3.txt", "v3"),
+            ModelResponse(content="三份周报完成"),
+        ])
+        try:
+            r2 = await run_long_task(_build_loop(adapter2, store), store, ts, rec.task_id,
+                                     max_steps=10, resume=True)
+            assert r2.ok is True
+            final = ts.load_all()[rec.task_id]
+            # 回退重放:offset=1(回退到步1位点) + 2 个工具步 = 3;final 纯文本步不落位点
+            assert final.status == LT_DONE and final.step_cursor == 3
+        finally:
+            await store.close()   # 断言失败也必须关连接,残留会挂住整个 pytest 进程
+
+    asyncio.run(_scenario())
+    for i in range(1, 4):
+        assert (tmp_path / f"out/w{i}.txt").read_text() == f"v{i}"

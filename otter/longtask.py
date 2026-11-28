@@ -226,22 +226,42 @@ def save_step_checkpoint(store: LongTaskStore, task_id: str, global_step: int,
                          run_step: int, goal: str, messages: list[Message],
                          state: SummaryState) -> str:
     """位点落盘(步边界调用):临时文件写全 → rename 原子替换,任何时刻 kill -9
-    都不会读到半截位点。返回相对路径(供 TaskRecord.checkpoint_path 引用)。"""
+    都不会读到半截位点。返回相对路径(供 TaskRecord.checkpoint_path 引用)。
+
+    2026-11-28 增量格式(v2):此前每步全量序列化 messages,总写盘量 O(N²)——
+    小时级任务几十步后单步位点就数 MB,写放大可感知。现改为 base+delta:
+    首步与每 BASE_INTERVAL 步落全量 base,其余步只存"相对 base 的新增尾部";
+    落新 base 时清掉更早的历史位点(resume 只需最新链)。任何不确定情形
+    (上一步文件缺失/解析失败/条数对不上)一律降级写全量,可靠性优先。"""
     steps = store.steps_dir(task_id)
     steps.mkdir(parents=True, exist_ok=True)
     rel = f"steps/{global_step:06d}.json"
+    interval = int(os.environ.get("OTTER_CKPT_BASE_INTERVAL", "20"))
+    base_rel, base_count = _locate_base(store, task_id, global_step)
+    use_delta = (
+        base_rel is not None
+        and global_step % max(1, interval) != 0   # 周期性重基:delta 链有界
+        and base_count is not None and 0 <= base_count < len(messages)
+    )
     payload = {
-        "version": 1,
+        "version": 2,
         "task_id": task_id,
         "global_step": global_step,   # 任务全生命周期步号(resume 续跑不归零)
         "run_step": run_step,         # 本次 Run 内步号(诊断用)
         "goal": goal,
-        "messages": _dump_messages(messages),
         "summary_state": _dump_summary_state(state),
         "last_tool_summary": (messages[-1].content or "")[:200]
         if messages and messages[-1].role == "tool" else "",
         "recorded_at": _now(),
     }
+    if use_delta:
+        payload["format"] = "delta"
+        payload["base"] = base_rel
+        payload["base_count"] = base_count
+        payload["messages"] = _dump_messages(messages[base_count:])
+    else:
+        payload["format"] = "full"
+        payload["messages"] = _dump_messages(messages)
     final_path = steps / f"{global_step:06d}.json"
     tmp_path = steps / f".{global_step:06d}.json.tmp"
     with open(tmp_path, "w", encoding="utf-8") as f:
@@ -249,18 +269,68 @@ def save_step_checkpoint(store: LongTaskStore, task_id: str, global_step: int,
         f.flush()
         os.fsync(f.fileno())
     os.replace(tmp_path, final_path)  # 原子替换:读者要么看到旧位点要么看到新位点
+    if payload["format"] == "full":
+        _prune_before(steps, global_step)   # 新 base 已含全部消息,更早位点不再被引用
     return rel
+
+
+def _locate_base(store: LongTaskStore, task_id: str, global_step: int) -> tuple[str | None, int | None]:
+    """找上一步位点的 (base 引用, base 条数) 供增量续写;读不出就返回 (None, None)
+    触发调用方降级全量。只看元字段不反序列化 Message,开销与文件大小成正比但
+    无对象构造成本。"""
+    if global_step <= 0:
+        return None, None
+    p = store.steps_dir(task_id) / f"{global_step - 1:06d}.json"
+    try:
+        d = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None, None
+    fmt = d.get("format") or "full"   # v1 旧文件无 format 字段=全量
+    if fmt == "delta":
+        return d.get("base"), d.get("base_count")
+    return f"steps/{global_step - 1:06d}.json", len(d.get("messages") or [])
+
+
+def _prune_before(steps: Path, keep_from: int) -> None:
+    """删除步号小于 keep_from 的历史位点(新 base 已含其全部消息)。"""
+    for p in steps.glob("*.json"):
+        try:
+            n = int(p.stem)
+        except ValueError:
+            continue
+        if n < keep_from:
+            try:
+                p.unlink()
+            except OSError:
+                pass   # 清理失败无害:多占磁盘,不影响正确性
 
 
 def load_step_checkpoint(store: LongTaskStore, task_id: str,
                          rel_path: str) -> tuple[list[Message], SummaryState, dict] | None:
-    """读回位点:返回 (消息序列, 摘要状态, 元信息);文件缺失/损坏返回 None。"""
+    """读回位点:返回 (消息序列, 摘要状态, 元信息);文件缺失/损坏返回 None。
+
+    2026-11-28:delta 位点 = base 全量 + 本文件增量拼接(base 恒指向 full 文件,
+    写入侧保证,无递归链);base 缺失或条数对不上按损坏处理返回 None,由调用方
+    回退到更早位点(v1 无 format 字段按全量读,旧任务位点位点照常可恢复)。"""
     p = store.task_dir(task_id) / rel_path
     try:
         payload = json.loads(p.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return None
-    return _load_messages(payload.get("messages")), _load_summary_state(payload.get("summary_state")), payload
+    rows = payload.get("messages")
+    if (payload.get("format") or "full") == "delta":
+        base_p = store.task_dir(task_id) / str(payload.get("base") or "")
+        try:
+            base_payload = json.loads(base_p.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return None
+        base_rows = base_payload.get("messages") or []
+        if (base_payload.get("format") or "full") != "full":
+            return None   # 防御:base 必须是全量(写入侧保证,异常数据不猜)
+        if payload.get("base_count") != len(base_rows):
+            return None   # 链条错位:拼出来会少消息,宁可判损坏走回退
+        rows = base_rows + (rows or [])
+    return _load_messages(rows), _load_summary_state(payload.get("summary_state")), payload
 
 
 # ── 执行与恢复(线程内驱动既有循环本体,循环零改写)────────────────────
@@ -300,9 +370,23 @@ async def run_long_task(loop: AgentLoop, store, task_store: LongTaskStore,
         # 恢复语义:最新位点重建上下文,新 Run 承接(不复活旧 Run,审计轨迹保留)
         if not record.checkpoint_path:
             raise ValueError("任务没有可用位点(一步未完成),无法恢复")
-        loaded = load_step_checkpoint(task_store, task_id, record.checkpoint_path)
+        loaded = None
+        # 2026-11-28 损坏回退:最新位点读不出(delta 的 base 被手动删/半截写)时,
+        # 从 step_cursor 向下逐个尝试更早位点——丢几步进度重放,远好于整任务报废;
+        # 周期性 base(OTTER_CKPT_BASE_INTERVAL)保证回退窗口有界。
+        for step_try in range(record.step_cursor, 0, -1):
+            rel_try = f"steps/{step_try:06d}.json"
+            if not (task_store.task_dir(task_id) / rel_try).exists():
+                continue
+            candidate = load_step_checkpoint(task_store, task_id, rel_try)
+            if candidate is not None:
+                loaded = candidate
+                if rel_try != record.checkpoint_path:
+                    record.checkpoint_path = rel_try
+                    record.step_cursor = step_try
+                break
         if loaded is None:
-            raise ValueError(f"位点文件损坏或缺失:{record.checkpoint_path}")
+            raise ValueError(f"任务没有可用的完整位点(尝试至第 1 步):{record.checkpoint_path}")
         messages, state, meta = loaded
         _synthesize_pending_tool_results(messages)
         prompt = RESUME_NOTICE.format(goal=record.goal, step=record.step_cursor)
