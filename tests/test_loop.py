@@ -332,3 +332,56 @@ def test_empty_response_twice_gives_placeholder():
     assert store.run_status == ("completed", STOP_FINAL)
     # 消息序列:user → assistant(空) → user(重问) → assistant(空) → assistant(占位)
     assert [m.role for m in store.messages] == ["user", "assistant", "user", "assistant", "assistant"]
+
+
+# ── 2026-11-28 两个边界:loop 级工具保底超时 / 超长用户输入归档 ──
+
+def test_tool_timeout_fallback(monkeypatch):
+    """资源边界:工具超过保底上限→错误文本回喂,下一轮模型自纠收尾,Run 不失败。"""
+    class SlowTool(Tool):
+        name = "slow"
+        description = "慢工具(测试用)"
+        parameters = {"type": "object", "properties": {}, "required": []}
+
+        async def run(self, args):
+            await asyncio.sleep(5)   # 远超注入的 0.2s 上限
+            return "不该到达"
+
+    adapter = FakeAdapter([
+        ModelResponse(content=None, tool_calls=[ToolCall(id="c1", name="slow", arguments={})]),
+        ModelResponse(content="已放弃等待,直接收尾"),
+    ])
+    store = FakeStore()
+    registry = ToolRegistry()
+    registry.register(SlowTool())
+    loop = AgentLoop(adapter, registry, store)
+    monkeypatch.setenv("OTTER_TOOL_TIMEOUT", "0.2")
+    result = asyncio.run(loop.run([], Message(role="user", content="go"), run_id=1))
+    assert result.ok and result.stop_reason == STOP_FINAL   # 超时≠Run 失败,走自纠
+    tool_msgs = [m for m in store.messages if m.role == "tool"]
+    assert len(tool_msgs) == 1 and "保底上限" in tool_msgs[0].content
+
+
+def test_oversize_input_archived(monkeypatch, tmp_path):
+    """输入边界:超长输入→全文归档落盘,进模型的是首尾400字+取回路径,并留事件。"""
+    monkeypatch.chdir(tmp_path)               # 归档目录 = cwd/.otter/oversize
+    monkeypatch.setenv("OTTER_MAX_INPUT_CHARS", "1000")
+
+    class CapAdapter(FakeAdapter):
+        seen_user = None
+
+        async def complete_stream(self, messages, tools=None, on_text_delta=None):
+            if messages and messages[-1].role == "user":
+                self.seen_user = messages[-1].content
+            return await super().complete_stream(messages, tools, on_text_delta)
+
+    big = "长" * 1500
+    adapter = CapAdapter([ModelResponse(content="done")])
+    loop, store = _loop(adapter)
+    result = asyncio.run(loop.run([], Message(role="user", content=big), run_id=1))
+    assert result.ok
+    f = tmp_path / ".otter" / "oversize" / "input-run1.txt"
+    assert f.exists() and len(f.read_text(encoding="utf-8")) == 1500   # 原文无损
+    assert adapter.seen_user is not None and len(adapter.seen_user) < 400 + 400 + 300
+    assert "已归档" in adapter.seen_user and "input-run1.txt" in adapter.seen_user
+    assert any(t == "INPUT_ARCHIVED" and p["chars"] == 1500 for t, p in store.events)

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os  # 2026-11-28:输入归档/工具超时两个边界阈值走环境变量(可配可测)
 import re
 from collections import Counter
 from dataclasses import dataclass, field
@@ -359,8 +360,43 @@ class AgentLoop:
         # 现改为:检查点(每 Step 开头 + 每个工具执行前)看到 event 即优雅收尾,
         # 落统一终态 cancelled;硬取消保留为兜底(GUI fut.cancel 兜底路径落库同样收敛为 cancelled)
         self._cancel_event = cancel_event if cancel_event is not None else asyncio.Event()
+        self._run_on_event = on_event  # run 级渲染回调(2026-11-28 上移:输入归档事件要先能发)
+        # 2026-11-28 输入边界:超长用户输入先归档再进上下文。此前 REPL/GUI 粘贴巨文会
+        # 原样进 messages(压缩是事后补救,且水位护栏会保护最近消息),首笔即爆上下文
+        # 或产生巨额 token;现统一在 run 入口截获:全文落盘 .otter/oversize/,消息替换为
+        # "首尾各 400 字 + 取回路径",模型需要时自行 read_file 分段读。落盘失败(OSError)
+        # 则硬截断兜底——IO 故障不应阻断用户输入(fail-open 取向)。
+        try:
+            _max_input = int(os.environ.get("OTTER_MAX_INPUT_CHARS", "100000"))
+        except ValueError:
+            _max_input = 100000
+        _uc = user_message.content or ""
+        if user_message.role == "user" and len(_uc) > _max_input:
+            _head, _tail = _uc[:400], _uc[-400:]
+            _archived_path = None
+            try:
+                from pathlib import Path as _P
+
+                _dir = _P.cwd() / ".otter" / "oversize"
+                _dir.mkdir(parents=True, exist_ok=True)
+                _f = _dir / f"input-run{run_id}.txt"
+                _f.write_text(_uc, encoding="utf-8")
+                _archived_path = str(_f)
+            except OSError:
+                _archived_path = None
+            if _archived_path:
+                user_message = Message(role="user", content=(
+                    f"{_head}\n\n[otter] 本次输入超长(共 {len(_uc)} 字符),全文已归档到 "
+                    f"{_archived_path}\n需要完整内容时用 read_file 分段读取(带 offset/limit)。"
+                    f"以下为末尾 400 字:\n\n{_tail}"
+                ))
+                await self._emit(run_id, "INPUT_ARCHIVED",
+                                 {"chars": len(_uc), "path": _archived_path})
+            else:
+                user_message = Message(role="user", content=(
+                    _uc[:_max_input] + "\n[otter] 输入超长且归档失败,已硬截断至上限。"
+                ))
         messages = list(history) + [user_message]
-        self._run_on_event = on_event  # run 级渲染回调(见 _emit 修正说明)
         # Plan Mode v2:PLAN 模式注入结构化计划指令;plan_context 供采纳后执行跑
         self._plan_mode_directive = mode == MODE_PLAN
         self._plan_context = plan_context
@@ -765,9 +801,18 @@ class AgentLoop:
                     # 仍然执行 tool.run(None.run)→ AttributeError 覆盖掉拒绝文案(真机暴露);
                     # 改为 tool 非 None 才执行,Evidence/git 只包真实执行
                     if tool is not None:
+                        # 2026-11-28 资源边界:loop 级保底超时。bash(30s)/web_fetch(20s)/
+                        # MCP(30s) 各自有更短的工具内超时,此上界只兜两类残余风险:新工具
+                        # 忘自律、本地 IO 卡死(FIFO/网络挂载盘)。超时转错误文本回喂模型
+                        # 自纠;CancelledError 不是 Exception 子类,用户取消语义不受影响。
                         try:
-                            result_text = await tool.run(args)
+                            _tool_timeout = float(os.environ.get("OTTER_TOOL_TIMEOUT", "120"))
+                            result_text = await asyncio.wait_for(tool.run(args), timeout=_tool_timeout)
                             write_ok = True  # 2026-09-24 R5:真实执行且无异常(FILE_CHANGED 用)
+                        except asyncio.TimeoutError:
+                            result_text = (f"[otter] 错误:工具执行超过 {_tool_timeout:.0f}s "
+                                           f"保底上限(OTTER_TOOL_TIMEOUT 可调),已放弃等待;"
+                                           f"请缩小范围或分步执行")
                         except Exception as exc:
                             result_text = f"[otter] 错误:工具执行异常 {type(exc).__name__}: {exc}"
                         # M2 Evidence:长结果归档原文,截断文本附取回提示(压缩可逆)
