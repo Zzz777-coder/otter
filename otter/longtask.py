@@ -181,6 +181,9 @@ def _dump_messages(messages: list[Message]) -> list[dict]:
             ],
             "tool_call_id": m.tool_call_id,
             "name": m.name,
+            # 2026-12-04 多模态:图片附件随位点落盘(resume 后带图对话不丢图);
+            # 空列表不落键,与旧位点文件保持字段兼容
+            **({"images": m.images} if getattr(m, "images", None) else {}),
         }
         for m in messages
     ]
@@ -194,9 +197,10 @@ def _load_messages(rows: list[dict]) -> list[Message]:
                      arguments=t.get("arguments") or {})
             for t in (r.get("tool_calls") or [])
         ]
+        # 2026-12-04 多模态:还原图片附件(旧位点文件无该键 = 空列表,语义不变)
         out.append(Message(role=r.get("role") or "user", content=r.get("content"),
                            tool_calls=tcs, tool_call_id=r.get("tool_call_id"),
-                           name=r.get("name")))
+                           name=r.get("name"), images=list(r.get("images") or [])))
     return out
 
 

@@ -130,9 +130,11 @@ class StreamJsonEmitter:
 
 async def _dispatch(loop: AgentLoop, store, history: list[Message], state: SummaryState,
                     prompt: str, max_steps: int, mode: str, plan_context: str = "",
-                    emitter: StreamJsonEmitter | None = None) -> AgentResult | None:
+                    emitter: StreamJsonEmitter | None = None,
+                    images: list[str] | None = None) -> AgentResult | None:
     """一次用户任务的公共执行路径(单发/REPL 共用)。
-    emitter 非 None 时走 headless stream-json:抑制终端渲染,事件/增量转 NDJSON。"""
+    emitter 非 None 时走 headless stream-json:抑制终端渲染,事件/增量转 NDJSON。
+    images:2026-12-04 多模态——本条消息附带的图片(data URL 列表,可选)。"""
     run_id = await store.new_run()
 
     async def on_event(type_: str, payload: dict) -> None:
@@ -150,7 +152,7 @@ async def _dispatch(loop: AgentLoop, store, history: list[Message], state: Summa
 
     try:
         result = await loop.run(
-            history, Message(role="user", content=prompt), run_id, max_steps,
+            history, Message(role="user", content=prompt, images=images or []), run_id, max_steps,
             on_text_delta=(lambda s: print(s, end="", flush=True)) if emitter is None else emitter.delta,
             mode=mode, summary_state=state,
             on_event=on_event,  # 修正(2026-09-22):接入渲染回调(M0 起漏接)
@@ -196,10 +198,12 @@ async def _dispatch(loop: AgentLoop, store, history: list[Message], state: Summa
 
 
 async def run_single(loop: AgentLoop, store, prompt: str, max_steps: int, mode: str = MODE_NORMAL,
-                     json_output: bool = False) -> int:
-    """单任务模式(-p):跑完一个任务,打印结果与统计,返回退出码。json_output=M2 headless。"""
+                     json_output: bool = False, images: list[str] | None = None) -> int:
+    """单任务模式(-p):跑完一个任务,打印结果与统计,返回退出码。json_output=M2 headless。
+    images:2026-12-04 多模态——--image/--screenshot 附图。"""
     console.print(f"[dim]workspace={Path.cwd()} · mode={mode}[/]\n")
-    result = await _dispatch(loop, store, [], SummaryState(), prompt, max_steps, mode)
+    result = await _dispatch(loop, store, [], SummaryState(), prompt, max_steps, mode,
+                             images=images)
     if json_output:
         import json as _json
 
@@ -219,14 +223,15 @@ async def run_single(loop: AgentLoop, store, prompt: str, max_steps: int, mode: 
 
 
 async def run_single_stream(loop: AgentLoop, store, prompt: str, max_steps: int,
-                            mode: str = MODE_NORMAL) -> int:
+                            mode: str = MODE_NORMAL, images: list[str] | None = None) -> int:
     """headless stream-json(2026-09-24):NDJSON 流式输出到 stdout,退出码即成败。
     与 -p json 的区别:运行中逐事件输出(init/事件名小写/text_delta/final),
-    供 `otter -p ... --output-format stream-json --yes | jq ...` 或 tail -f 消费。"""
+    供 `otter -p ... --output-format stream-json --yes | jq ...` 或 tail -f 消费。
+    images:2026-12-04 多模态附图(NDJSON 首行 init 会带上张数)。"""
     emitter = StreamJsonEmitter()
     emitter.init(model=getattr(loop.adapter, "model", "") or "", mode=mode, max_steps=max_steps)
     result = await _dispatch(loop, store, [], SummaryState(), prompt, max_steps, mode,
-                             emitter=emitter)
+                             emitter=emitter, images=images)
     emitter.final(result)
     return 0 if (result and result.ok) else 1
 
@@ -271,12 +276,19 @@ async def run_resume(loop: AgentLoop, store, max_steps: int) -> int:
     return 0 if result else 1
 
 
-async def run_repl(loop: AgentLoop, store, max_steps: int) -> None:
-    """交互 REPL:多轮对话;history 全量在内存,请求视图由 loop 按水位重建(M1)。"""
+async def run_repl(loop: AgentLoop, store, max_steps: int,
+                   initial_images: list[str] | None = None) -> None:
+    """交互 REPL:多轮对话;history 全量在内存,请求视图由 loop 按水位重建(M1)。
+    initial_images:2026-12-04 多模态——启动参数带入的附图(--image),挂起等首条输入。"""
     console.print(BANNER)
     history: list[Message] = []
     state = SummaryState()
     mode = MODE_NORMAL
+    # 2026-12-04 多模态:挂起附件区。/image、/shot(无正文时)把图放这里,
+    # 下一条非命令输入自动携带发送;发送后清空(一次性,不跨轮残留)
+    pending_images: list[str] = list(initial_images or [])
+    if pending_images:
+        console.print(f"[dim]已附 {len(pending_images)} 张图片,直接输入问题即可(图片随首条消息发送)[/]")
     while True:
         try:
             prompt = console.input(f"\n[bold cyan]otter{'(plan)' if mode == MODE_PLAN else ''}>[/] ").strip()
@@ -293,6 +305,58 @@ async def run_repl(loop: AgentLoop, store, max_steps: int) -> None:
         if prompt == "/help":
             console.print(BANNER.split("\n", 1)[1])
             continue
+        # 2026-12-04 多模态:附图命令——/image <路径...> 加载图片挂附件区
+        if prompt.startswith("/image"):
+            if not loop.vision_enabled:
+                console.print("[yellow]图片输入已关闭(OTTER_VISION=0),请删除该开关后重启[/]")
+                continue
+            from otter.vision import load_image_data_url
+
+            parts_ = prompt.split()[1:]
+            if not parts_:
+                console.print(f"[dim]当前挂起 {len(pending_images)} 张图。用法:/image <图片路径...>(可多张;"
+                              f"空格分隔,支持 ~)· /shot 截图 · 发送消息时自动附上[/]")
+                continue
+            for p in parts_:
+                try:
+                    data_url, note = load_image_data_url(p)
+                except (OSError, ValueError, RuntimeError) as exc:
+                    console.print(f"[yellow]跳过 {p}:{exc}[/]")
+                    continue
+                pending_images.append(data_url)
+                console.print(f"[green]已附图:{p}({note})[/]")
+            continue
+        # 2026-12-04 多模态:截图命令——/shot [问题] 交互选区截图;
+        # 带正文则截图后立即发送,不带则挂附件区等下一条输入
+        if prompt == "/shot" or prompt.startswith("/shot "):
+            if not loop.vision_enabled:
+                console.print("[yellow]图片输入已关闭(OTTER_VISION=0),请删除该开关后重启[/]")
+                continue
+            import platform
+
+            if platform.system() != "Darwin":
+                console.print("[yellow]/shot 仅支持 macOS(screencapture)[/]")
+                continue
+            from otter.vision import capture_screenshot, load_image_data_url
+
+            console.print("[dim]请框选截图区域(空格=窗口,Esc=取消)…[/]")
+            shot = capture_screenshot(interactive=True)
+            if shot is None:
+                console.print("[yellow]截图已取消,未附图[/]")
+                continue
+            try:
+                data_url, note = load_image_data_url(shot)
+            except (OSError, ValueError, RuntimeError) as exc:
+                console.print(f"[yellow]截图加载失败:{exc}[/]")
+                continue
+            pending_images.append(data_url)
+            console.print(f"[green]已截图附上({note})[/]")
+            question = prompt[5:].strip()
+            if not question:
+                console.print("[dim]输入问题即可随截图发送[/]")
+                continue
+            # 带正文:立即发送(走下方公共 dispatch,与普通输入同路径)
+            prompt = question
         if prompt == "/reset":
             history.clear()
             state = SummaryState()
@@ -545,10 +609,18 @@ async def run_repl(loop: AgentLoop, store, max_steps: int) -> None:
             )
             continue
 
-        result = await _dispatch(loop, store, history, state, prompt, max_steps, mode)
+        # 2026-12-04 多模态:消费挂起附件(一次性);history 里的 user 消息
+        # 保真携带 images——后续轮次每步请求都会带上,直到压缩降级把老图
+        # 替换为文字描述(loop._downgrade_old_images 原地改写的就是这里的对象)
+        attach_images: list[str] = list(pending_images)
+        pending_images.clear()
+        result = await _dispatch(loop, store, history, state, prompt, max_steps, mode,
+                                 images=attach_images)
         if result:
             console.print(f"\n[dim]{result.summary()}[/]")
-            history.append(Message(role="user", content=prompt))
+            history.append(Message(role="user", content=prompt, images=attach_images))
             history.append(Message(role="assistant", content=result.final_text))
         else:
-            console.print("[bold red]本轮未完成(中断/异常),历史未追加[/]")
+            # 2026-12-04:本轮未完成时附件归还挂起区——截图成本高,别让一次中断弄丢
+            pending_images.extend(attach_images)
+            console.print("[bold red]本轮未完成(中断/异常),历史未追加(附件已保留,可直接重试)[/]")

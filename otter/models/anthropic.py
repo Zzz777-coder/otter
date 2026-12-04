@@ -57,7 +57,22 @@ def to_wire_messages(messages: list[Message]) -> tuple[str, list[dict[str, Any]]
             else:
                 wire.append({"role": "user", "content": [block]})
         else:  # user
-            wire.append({"role": "user", "content": m.content or ""})
+            # 2026-12-04 多模态:user 带图片附件时 content 升级为
+            # [text, image] 块数组(base64 source);纯文本消息保持字符串不变
+            if m.images:
+                from otter.vision import parse_data_url
+
+                blocks_u: list[dict[str, Any]] = [{"type": "text", "text": m.content or ""}]
+                for url in m.images:
+                    parsed = parse_data_url(url)
+                    if parsed is None:
+                        continue  # 非法 data URL 跳过(防御:坏附件不阻断整次请求)
+                    media_type, b64 = parsed
+                    blocks_u.append({"type": "image", "source": {
+                        "type": "base64", "media_type": media_type, "data": b64}})
+                wire.append({"role": "user", "content": blocks_u})
+            else:
+                wire.append({"role": "user", "content": m.content or ""})
     return "\n\n".join(system_parts), wire
 
 

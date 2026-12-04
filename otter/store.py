@@ -53,6 +53,7 @@ class Store:
                 tool_call_id TEXT,
                 name TEXT,
                 conversation_id INTEGER,        -- 会话归属(v5 新增;旧库经下方 ALTER 迁移)
+                images_json TEXT,               -- 2026-12-04 多模态:user 消息图片附件(data URL 数组 JSON)
                 created_at REAL NOT NULL
             );
             CREATE TABLE IF NOT EXISTS events(
@@ -107,6 +108,10 @@ class Store:
         run_cols = {row[1] for row in await cursor.fetchall()}
         if "parent_run_id" not in run_cols:
             await self._db.execute("ALTER TABLE runs ADD COLUMN parent_run_id INTEGER")
+        # 2026-12-04 多模态:messages 表补图片附件列(同款幂等迁移;新库建表已含)
+        cursor = await self._db.execute("PRAGMA table_info(messages)")
+        if "images_json" not in {row[1] for row in await cursor.fetchall()}:
+            await self._db.execute("ALTER TABLE messages ADD COLUMN images_json TEXT")
         await self._db.commit()
 
     async def close(self) -> None:
@@ -161,11 +166,15 @@ class Store:
             if msg.tool_calls
             else None
         )
+        # 2026-12-04 多模态:图片附件序列化(data URL 数组;空列表存 NULL 与旧行一致)
+        images_json = (
+            json.dumps(msg.images, ensure_ascii=False) if getattr(msg, "images", None) else None
+        )
         await self._db.execute(
-            "INSERT INTO messages(sequence, run_id, role, content, tool_calls_json, tool_call_id, name, conversation_id, created_at)"
-            " VALUES(?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO messages(sequence, run_id, role, content, tool_calls_json, tool_call_id, name, conversation_id, images_json, created_at)"
+            " VALUES(?,?,?,?,?,?,?,?,?,?)",
             (sequence, run_id, msg.role, msg.content, tool_calls_json, msg.tool_call_id, msg.name,
-             conversation_id, _now()),
+             conversation_id, images_json, _now()),
         )
         await self._db.commit()
 
@@ -239,19 +248,22 @@ class Store:
         include_tools=True 时含工具消息——GUI 历史回看要还原当时的完整过程行(2026-09-22 用户要求)。"""
         where = "conversation_id=?" + ("" if include_tools else " AND role IN ('user','assistant')")
         cursor = await self._db.execute(
-            "SELECT role, content, tool_calls_json, name FROM messages"
+            "SELECT role, content, tool_calls_json, name, images_json FROM messages"
             f" WHERE {where} ORDER BY id",
             (cid,),
         )
         out: list[Message] = []
-        for role, content, tc_json, name in await cursor.fetchall():
+        for role, content, tc_json, name, img_json in await cursor.fetchall():
             tool_calls = []
             if tc_json:
                 from otter.models.types import ToolCall
 
                 tool_calls = [ToolCall(id=t["id"], name=t["name"], arguments=t["arguments"])
                               for t in json.loads(tc_json)]
-            out.append(Message(role=role, content=content, tool_calls=tool_calls, name=name))
+            # 2026-12-04 多模态:还原图片附件(旧行/无图行为空列表,语义不变)
+            images = list(json.loads(img_json)) if img_json else []
+            out.append(Message(role=role, content=content, tool_calls=tool_calls, name=name,
+                               images=images))
         return out
 
     async def conversation_message_index(self, cid: int) -> list[tuple[int, int | None]]:
@@ -404,20 +416,22 @@ class Store:
     async def load_run_messages(self, run_id: int) -> list[Message]:
         """按 run 加载全部消息(Checkpoint 恢复重建对话用,含工具轮)。"""
         cursor = await self._db.execute(
-            "SELECT role, content, tool_calls_json, tool_call_id, name FROM messages"
+            "SELECT role, content, tool_calls_json, tool_call_id, name, images_json FROM messages"
             " WHERE run_id=? ORDER BY id",
             (run_id,),
         )
         from otter.models.types import ToolCall
 
         out: list[Message] = []
-        for role, content, tc_json, tool_call_id, name in await cursor.fetchall():
+        for role, content, tc_json, tool_call_id, name, img_json in await cursor.fetchall():
             tool_calls = []
             if tc_json:
                 tool_calls = [ToolCall(id=t["id"], name=t["name"], arguments=t["arguments"])
                               for t in json.loads(tc_json)]
+            # 2026-12-04 多模态:还原图片附件(--resume 恢复带图对话不丢图)
+            images = list(json.loads(img_json)) if img_json else []
             out.append(Message(role=role, content=content, tool_calls=tool_calls,
-                               tool_call_id=tool_call_id, name=name))
+                               tool_call_id=tool_call_id, name=name, images=images))
         return out
 
     async def reconcile_interrupted_runs(self) -> int:

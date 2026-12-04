@@ -67,6 +67,11 @@ class RollingSummarizer:
         def render_msg(m: Message) -> str:
             role = {"user": "用户", "assistant": "助手", "tool": "工具结果", "system": "系统"}.get(m.role, m.role)
             preview = (m.content or "")[:800]  # 单条入摘要上限,防超长工具输出撑爆摘要请求
+            # 2026-12-04 多模态:带图消息只标注张数——原图不进摘要请求(摘要目标是
+            # 文本压缩);压缩前的图片降级已由 loop 先行把老图替换为文字描述
+            # (见 loop._downgrade_old_images),此处兜底标记保证摘要不静默丢图
+            if m.images:
+                preview += f" [图片×{len(m.images)}]"
             if m.tool_calls:
                 preview += f" [调用工具:{','.join(t.name for t in m.tool_calls)}]"
             return f"[{role}] {preview}"

@@ -179,6 +179,12 @@ class AgentLoop:
         base_system: str | None = None,  # 2026-09-23 套件化:子代理等可覆盖系统提示(修 SUBAGENT_SYSTEM 死代码)
         reflection_adapter=None,  # v0.3:反思用便宜模型(None=复用主 adapter;Trace 分账独立行)
         calibrator: EstimationCalibrator | None = None,  # 2026-10-13:估算校准器(None=自建;测试可注入)
+        # 2026-12-04 多模态:vision 输入开关与压缩降级保留张数。
+        # vision_enabled=False 时带图请求在入口给明确提示(模型不支持视觉的场景,
+        # 与 adapter 层 400 转译构成双保险);keep_images=压缩触发时保留最近 N 张
+        # 原图不降级(任务口径 1-2 张,默认 2;更老的图转文字描述控制 token 成本)
+        vision_enabled: bool = True,
+        keep_images: int = 2,
     ) -> None:
         self.adapter = adapter
         self.reflection_adapter = reflection_adapter  # v0.3 多模型角色;None=主模型
@@ -207,6 +213,10 @@ class AgentLoop:
         self.preview_gate = preview_gate
         self.run_budget = run_budget
         self.base_system = base_system  # 2026-09-23 套件化:None=用 BASE_SYSTEM(主循环默认)
+        self.vision_enabled = vision_enabled  # 2026-12-04 多模态
+        self.keep_images = keep_images
+        # 2026-12-04:压缩降级的转述用量也走压缩账本口径,与摘要调用共用此槽
+        self._last_compress_usage: ModelUsage | None = None
         self._budget_hint = ""  # 每 Run 重置;注入请求视图 system 尾部(不污染消息序列)
         self._skills_brief = ""  # 2026-09-24 Skill 运行时注入:每 Run 开始重读(转正后下次 Run 生效)
         # M3 分层 edit format:auto=按模型启发(说明书:弱模型整文件替换更稳)
@@ -269,6 +279,17 @@ class AgentLoop:
         trigger = int(self.context_budget * self.trigger_ratio)
         if estimated < trigger or len(tail) <= self.keep_recent + 2:
             return
+        # 2026-12-04 多模态:超线后图片降级先行——老图先转文字描述再走摘要,
+        # 一举两得:① 图片 token 大(数百~数千/张),是压缩的第一杠杆;② 摘要
+        # 请求是纯文本拼接,降级后的描述让滚动摘要能覆盖图片内容而不是静默丢图。
+        # 降级只动 images 字段与 content 追加(原地修改,幂等:降过的图不再有 images)
+        downgrade_usage = await self._downgrade_old_images(messages, state)
+        if downgrade_usage is not None:
+            # 转述调用本身记账,并入压缩口径("压缩不免费"同款纪律;add 为原地累加)
+            if self._last_compress_usage is None:
+                self._last_compress_usage = downgrade_usage
+            else:
+                self._last_compress_usage.add(downgrade_usage)
         # 修正(2026-09-22):水位落点必须避开 assistant(tool_calls)→tool 消息对——
         # 视图若以孤立 tool 消息开头,API 直接 400(实测 DeepSeek:
         # "Messages with role 'tool' must be a response to a preceding message with 'tool_calls'")
@@ -288,6 +309,61 @@ class AgentLoop:
         state.summary = summary
         state.covered = cut
         state.compressions += 1
+
+    async def _downgrade_old_images(self, messages: list[Message],
+                                    state: SummaryState) -> ModelUsage | None:
+        """2026-12-04 多模态:压缩降级——历史老图替换为文字描述占位。
+
+        规则:未压缩区内所有图片按时间序展平,保留最近 keep_images 张原图
+        不降级(近轮提问常需回看原图细节),更早的逐张请模型转述,描述以
+        "[图片:…]" 形式并入该消息 content,原 images 移除——后续请求不再携带
+        原图,token 成本从数千/张降到百余/张。原地修改 history 消息对象,
+        与调用方(REPL 内存 history)共享引用,跨轮持久生效;幂等性由
+        "降级后 images 清空"天然保证。转述失败不阻断:以省略占位符兜底,
+        控成本优先于保描述。"""
+        from otter.vision import DESCRIBE_PROMPT
+
+        # 未压缩区(会进请求视图的部分)内带图消息,按时间序展平为 (消息, 消息内序号)
+        flat: list[tuple[Message, int]] = [
+            (m, k) for m in messages[state.covered:] for k in range(len(m.images))
+        ]
+        if len(flat) <= self.keep_images:
+            return None  # 图片总量在保留额度内:无需降级
+        victims = flat[: len(flat) - self.keep_images] if self.keep_images > 0 else flat
+
+        usage_total = ModelUsage()
+        called = False
+        # 按消息分组转述(同一条消息多张老图一次性处理,避免重复构造请求);
+        # Message 是可变 dataclass 不可 hash,分组键用 id(),值里带回消息引用
+        by_msg: dict[int, tuple[Message, list[int]]] = {}
+        for m, k in victims:
+            slot = by_msg.setdefault(id(m), (m, []))
+            slot[1].append(k)
+        for _, (m, ks) in by_msg.items():
+            descs: list[str] = []
+            for k in ks:
+                try:
+                    resp = await self.adapter.complete_stream(
+                        [Message(role="user", content=DESCRIBE_PROMPT, images=[m.images[k]])]
+                    )
+                    desc = (resp.content or "").strip()
+                    if not desc:
+                        desc = "(转述返回为空,原图已省略)"
+                    usage_total.add(resp.usage)
+                    called = True
+                except Exception:
+                    desc = "(转述失败,原图已省略)"
+                descs.append(desc)
+            # 保序合并:content 追加描述占位,images 移除已降级项(保留仍在额度内的)
+            additions = "\n".join(f"[图片:{descs_k}]" for descs_k in descs)
+            base = m.content or ""
+            m.content = (base + "\n" + additions) if base else additions
+            m.images = [img for k, img in enumerate(m.images) if k not in set(ks)]
+        # 防御:usage 全 None(厂商未返回/fake adapter)时按"无可记账"处理——
+        # ModelUsage.add 的"未知即 None"语义会把已记的真实用量传染成 None
+        if not called or (usage_total.input_tokens is None and usage_total.output_tokens is None):
+            return None
+        return usage_total
 
     def _build_view(self, messages: list[Message], state: SummaryState) -> list[Message]:
         """请求视图 = system(身份+编辑策略+AGENTS.md+Core记忆+技能+摘要+召回+任务快照+预算) + 未压缩尾部。
@@ -361,6 +437,16 @@ class AgentLoop:
         # 落统一终态 cancelled;硬取消保留为兜底(GUI fut.cancel 兜底路径落库同样收敛为 cancelled)
         self._cancel_event = cancel_event if cancel_event is not None else asyncio.Event()
         self._run_on_event = on_event  # run 级渲染回调(2026-11-28 上移:输入归档事件要先能发)
+        # 2026-12-04 多模态降级路径:vision 入口被关闭(OTTER_VISION=0)时,带图请求
+        # 在此给明确提示直接返回,不进模型调用(提示而非报错;adapter 层对厂商
+        # 400 的转译是第二道保险,覆盖"开关开着但模型实际不支持"的场景)
+        if user_message.images and not self.vision_enabled:
+            return AgentResult(
+                False,
+                "已忽略本次请求:当前配置关闭了图片输入(OTTER_VISION=0),而本次输入附带图片。"
+                "请去掉图片附件后重试;若主模型支持视觉,可在 ~/.otter/.env 删除该开关并重启。",
+                STOP_ERROR, 0, 0, 0,
+            )
         # 2026-11-28 输入边界:超长用户输入先归档再进上下文。此前 REPL/GUI 粘贴巨文会
         # 原样进 messages(压缩是事后补救,且水位护栏会保护最近消息),首笔即爆上下文
         # 或产生巨额 token;现统一在 run 入口截获:全文落盘 .otter/oversize/,消息替换为

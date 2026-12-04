@@ -55,6 +55,11 @@ def estimate_messages_tokens(messages: list[Any], tools_json: str = "") -> int:
         total += 4  # role/结构开销的粗略常数
         total += estimate_tokens(m.content or "")
         total += _tool_calls_tokens(getattr(m, "tool_calls", None) or [])
+        # 2026-12-04 多模态:图片附件按固定口径计账(缩图后 1568 长边 ≈ 数百到
+        # 两千 token,取 800/张折中)。图片 token 大且不吃文本压缩,计 0 会导致
+        # 挂图会话永不触发滚动压缩、成本失控;精确口径以厂商 usage 为准(同文件
+        # 纪律:这里只管"要不要压缩"的预防决策)
+        total += len(getattr(m, "images", None) or []) * 800
     return total
 
 

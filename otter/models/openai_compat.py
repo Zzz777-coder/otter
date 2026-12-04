@@ -42,7 +42,16 @@ def _to_wire_messages(messages: list[Message]) -> list[dict[str, Any]]:
                 {"role": "tool", "tool_call_id": m.tool_call_id or "", "content": m.content or ""}
             )
         else:  # system / user
-            wire.append({"role": m.role, "content": m.content or ""})
+            # 2026-12-04 多模态:user 消息带图片附件时 content 升级为
+            # [text, image_url...] 部件数组(纯文本消息保持原字符串形态不变,
+            # 与既有请求逐字节一致,不破坏前缀缓存)
+            if m.role == "user" and m.images:
+                parts: list[dict[str, Any]] = [{"type": "text", "text": m.content or ""}]
+                for url in m.images:
+                    parts.append({"type": "image_url", "image_url": {"url": url}})
+                wire.append({"role": "user", "content": parts})
+            else:
+                wire.append({"role": m.role, "content": m.content or ""})
     return wire
 
 
@@ -92,7 +101,19 @@ class OpenAICompatAdapter:
         usage = ModelUsage()
         finish_reason: str | None = None
 
-        stream = await self._client.chat.completions.create(**kwargs)
+        # 2026-12-04 多模态降级路径:模型不支持图片输入时,厂商多以 400 报
+        # "not support image/multimodal input" 类错误——裸抛原始报文用户无从
+        # 下手;此处转译为可操作的明确提示(附图来源说明),保持"提示而非报错"
+        try:
+            stream = await self._client.chat.completions.create(**kwargs)
+        except Exception as exc:
+            text = str(exc).lower()
+            if any(k in text for k in ("image", "multimodal", "vision", "视觉")) and "400" in text:
+                raise RuntimeError(
+                    "当前模型不支持图片输入(厂商返回 400)。可选处理:1)去掉 --image/图片附件后重试;"
+                    "2)在 ~/.otter/.env 换用支持视觉的模型(OTTER_MODEL);3)设 OTTER_VISION=0 关闭附图入口。"
+                ) from exc
+            raise
         async for chunk in stream:
             if chunk.usage:
                 usage.input_tokens = chunk.usage.prompt_tokens

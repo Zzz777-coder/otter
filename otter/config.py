@@ -65,6 +65,9 @@ class Config:
     # 但零配置导致无法按场景定采样,现按"显式配置才发送"补透传,默认行为不变
     temperature: float | None = None   # OTTER_TEMPERATURE(空/未设=None)
     top_p: float | None = None         # OTTER_TOP_P(与 temperature 只建议配一个)
+    # ── 2026-12-04 新增:多模态(vision)配置 ──
+    vision: bool = True            # OTTER_VISION=0 关闭图片输入入口(模型不支持视觉时)
+    keep_images: int = 2           # OTTER_KEEP_IMAGES:压缩触发时保留最近 N 张原图不降级
 
     @classmethod
     def load(cls) -> "Config":
@@ -89,4 +92,8 @@ class Config:
             # 2026-10-13 采样透传:空串/未设=None(adapter 层不发送该字段)
             temperature=_opt_float("OTTER_TEMPERATURE"),
             top_p=_opt_float("OTTER_TOP_P"),
+            # 2026-12-04 多模态:默认开(实测主流模型已支持图片输入);
+            # keep_images 夹在 [0, 4]:0=全部降级,过大失去 token 控制意义
+            vision=os.environ.get("OTTER_VISION", "1") not in ("0", "false", "no"),
+            keep_images=min(4, max(0, int(os.environ.get("OTTER_KEEP_IMAGES", "2")))),
         )

@@ -135,6 +135,9 @@ async def build_engine(workspace: str | Path | None = None, config: Config | Non
         activated_tools=activated,
         run_budget=cfg.run_budget,
         reflection_adapter=summary_adapter,
+        # 2026-12-04 多模态:vision 开关与压缩降级保留张数接入装配
+        vision_enabled=cfg.vision,
+        keep_images=cfg.keep_images,
     )
     engine = Engine(loop=loop, store=store, adapter=adapter, config=cfg,
                     summary_adapter=summary_adapter, reconciled=reconciled,

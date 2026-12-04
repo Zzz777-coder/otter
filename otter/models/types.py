@@ -32,6 +32,11 @@ class Message:
     tool_calls: list[ToolCall] = field(default_factory=list)  # 仅 assistant 消息使用
     tool_call_id: str | None = None
     name: str | None = None
+    # 2026-12-04 多模态新增:user 消息可携带图片附件(data URL 列表)。
+    # 设计取向:content 保持纯 str 不动(摘要/估算/持久层对 str 的既有假设全部
+    # 不破坏),图片走独立字段;wire 层负责在发给模型时把 (text, images)
+    # 合成多模态 content 数组。压缩降级时清空 images 并把文字描述并入 content。
+    images: list[str] = field(default_factory=list)
 
 
 @dataclass

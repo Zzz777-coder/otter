@@ -52,6 +52,12 @@ def main() -> int:
     parser.add_argument("--patrol", nargs="?", const=24.0, type=float, default=None, metavar="HOURS",
                         help="巡逻当前工作区:扫描最近 N 小时(默认 24)Run 的失败信号,"
                              "有高危 exit 1 可接 cron;不调模型无需 key(2026-09-29 新增)")
+    # 2026-12-04 多模态新增:图片附件与截图入口
+    parser.add_argument("--image", action="append", default=None, metavar="PATH",
+                        help="附带图片文件参与对话(可多次;超大图自动缩图)。"
+                             "-p 单任务:随任务发送;REPL:作为首轮附件挂起")
+    parser.add_argument("--screenshot", action="store_true",
+                        help="配合 -p 使用:先 macOS 交互截图(选区/窗口),带着截图执行任务")
     args = parser.parse_args()
 
     # 2026-09-29 HTTP API 模式:R1 仅会话/消息/事件的读写,不依赖模型 key,
@@ -100,6 +106,43 @@ def main() -> int:
         return launch_gui(probe=args.gui_probe, e2e=args.gui_e2e, artifact_probe=args.gui_artifact_probe)
 
     async def _run() -> int:
+        # 2026-12-04 多模态:入口侧图片预处理——文件 → data URL(超大图缩图),
+        # 截图走系统 screencapture。失败给明确提示退出(不带着坏附件进对话);
+        # vision 开关关闭时直接拦在入口,不发注定被拒的请求
+        initial_images: list[str] = []
+        if args.image or args.screenshot:
+            if not config.vision:
+                print("错误:已通过 OTTER_VISION=0 关闭图片输入,本次又指定了 --image/--screenshot;"
+                      "二者冲突。请去掉开关或去掉图片参数。", file=sys.stderr)
+                return 2
+            from otter.vision import capture_screenshot, load_image_data_url
+
+            for p in args.image or []:
+                try:
+                    data_url, note = load_image_data_url(p)
+                except (OSError, ValueError, RuntimeError) as exc:
+                    print(f"错误:图片 {p} 加载失败:{exc}", file=sys.stderr)
+                    return 2
+                initial_images.append(data_url)
+                print(f"[otter] 已附图:{p}({note})", file=sys.stderr)
+            if args.screenshot:
+                import platform
+
+                if platform.system() != "Darwin":
+                    print("错误:--screenshot 仅支持 macOS(screencapture)。", file=sys.stderr)
+                    return 2
+                shot = capture_screenshot(interactive=True)
+                if shot is None:
+                    print("截图已取消或失败,退出。", file=sys.stderr)
+                    return 1
+                try:
+                    data_url, note = load_image_data_url(shot)
+                except (OSError, ValueError, RuntimeError) as exc:
+                    print(f"错误:截图 {shot} 加载失败:{exc}", file=sys.stderr)
+                    return 2
+                initial_images.append(data_url)
+                print(f"[otter] 已附截图:{shot}({note})", file=sys.stderr)
+
         # 2026-09-29 P1:装配统一走库入口 build_engine(CLI 与 import otter 同一条装配路径)
         from otter.engine import build_engine
 
@@ -128,10 +171,12 @@ def main() -> int:
                     # 2026-09-24 headless stream-json:NDJSON 流式(常配 --yes 供 CI)
                     from otter.repl import run_single_stream
 
-                    return await run_single_stream(loop, store, args.prompt, max_steps, mode)
+                    return await run_single_stream(loop, store, args.prompt, max_steps, mode,
+                                                   images=initial_images)  # 2026-12-04 附图
                 return await run_single(loop, store, args.prompt, max_steps, mode,
-                                        json_output=args.output_format == "json")
-            await run_repl(loop, store, max_steps)
+                                        json_output=args.output_format == "json",
+                                        images=initial_images)  # 2026-12-04 附图
+            await run_repl(loop, store, max_steps, initial_images=initial_images)
             return 0
         finally:
             await engine.aclose()  # 2026-09-29 P1:释放统一走 Engine.aclose
