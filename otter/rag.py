@@ -651,9 +651,15 @@ async def doc_hybrid_search(root: Path, query: str, limit: int = 5,
     rerank 仍用原 query,变体只扩召回面不污染精排。
     """
     base = root if root.is_dir() else root.parent
+    # 2026-12-05 排除面收窄:原「.otter 不在任何路径段」会连 .otter/kb 知识库
+    # (kb_ingest 入库产物,必须可检索)一并排除;真正的自指风险只有检索索引库
+    # 自身(.otter/rag/),按相邻路径段精确排除
+    def _in_rag_index_dir(parts: tuple) -> bool:
+        return any(a == ".otter" and b == "rag" for a, b in zip(parts, parts[1:]))
+
     files = [root] if root.is_file() else sorted(
         p for p in root.rglob("*") if p.is_file() and p.suffix.lower() in _DOC_EXTS
-        and ".otter" not in p.parts)[:60]
+        and not _in_rag_index_dir(p.parts))[:60]
     chunks: list[tuple[str, str]] = []  # (chunk_id, text)
     for f in files:
         try:

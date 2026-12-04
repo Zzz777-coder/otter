@@ -45,6 +45,13 @@ pdf = [
     "fpdf2>=2.8",        # 2026-10-14 从核心依赖拆出:连带 fontTools+pillow 约 31MB,server 镜像用不上;
                          # make_pdf 工具懒导入,缺库时优雅降级(提示改出 .md/.txt),需 PDF 交付装 otter-agent[pdf]
 ]
+kb = [
+    "pypdf>=4.0",        # 2026-12-05 文件入库(kb_ingest)解析件:PDF 文本层;各件全部懒导入,
+    "python-docx>=1.1",  # 缺库时工具返回安装指引(照 make_pdf 的 extras 纪律);图片型 PDF 视觉
+    "pandas>=2.0",       # 转述另需 pymupdf 渲染页面的能力
+    "openpyxl>=3.1",
+    "pymupdf>=1.24",
+]
 
 [project.scripts]
 otter = "otter.__main__:main"

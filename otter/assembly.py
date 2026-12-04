@@ -110,6 +110,15 @@ def build_full(store: Store, memory_root: Path | None = None,
 
         registry.register(SubagentTool(adapter, registry, store))
         registry.register(WritableSubagentTool(adapter, registry, store))
+        # 2026-12-05 多模态两件(deferred:低频,tool_search 激活)——
+        # view_image:模型中途主动看图片文件;kb_ingest:文件入库知识库
+        # (图片型 PDF 的视觉转述复用同一 adapter)。无 adapter 的装配(纯
+        # HTTP 服务形态)两者不注册,工具面自然缺席而非运行时报错
+        from otter.kb import KbIngestTool
+        from otter.vision import ViewImageTool
+
+        registry.register(_mark_deferred(ViewImageTool(adapter)))
+        registry.register(_mark_deferred(KbIngestTool(adapter)))
         # 2026-09-29 L3:多角色编排工具(deferred:低频重器,tool_search 激活)
         from otter.orchestrator import OrchestrateTool
 
