@@ -650,7 +650,10 @@ async def doc_hybrid_search(root: Path, query: str, limit: int = 5,
     embed,本地多路零远程成本)融合;未注入时单路退化,行为与之前完全一致;
     rerank 仍用原 query,变体只扩召回面不污染精排。
     """
-    base = root if root.is_dir() else root.parent
+    # 2026-12-05 修正:base 归一为绝对路径再入缓存键——_DOC_INDEX 以 base 为键,
+    # 相对路径在不同 cwd(评测 harness 逐任务换临时工作区)下同键不同库,上一任务
+    # 删场后连接悬空,下一任务复用坏连接报 "attempt to write a readonly database"
+    base = (root if root.is_dir() else root.parent).resolve()
     # 2026-12-05 排除面收窄:原「.otter 不在任何路径段」会连 .otter/kb 知识库
     # (kb_ingest 入库产物,必须可检索)一并排除;真正的自指风险只有检索索引库
     # 自身(.otter/rag/),按相邻路径段精确排除

@@ -319,7 +319,14 @@ async def eval_one(task: dict, orig_cwd: Path) -> dict:
     for rel, content in (task.get("setup_files") or {}).items():
         p = ws / rel
         p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(content, encoding="utf-8")
+        # 2026-12-05 多模态用例:setup 支持 "b64:<base64>" 前缀写二进制文件
+        # (图片/PDF/docx 等无法用 write_text 的预置物);无前缀维持纯文本语义
+        if isinstance(content, str) and content.startswith("b64:"):
+            import base64
+
+            p.write_bytes(base64.b64decode(content[4:]))
+        else:
+            p.write_text(content, encoding="utf-8")
 
     record: dict = {"id": task["id"], "category": task.get("category", "?")}
     engine = None
