@@ -437,20 +437,23 @@ class RagIndex:
 
 # ── 混合检索融合(Reciprocal Rank Fusion)────────────────────────────
 
-def _first_hit_per_doc(hits: list[RagHit]) -> list[RagHit]:
-    """2026-09-29 融合前按文档去重:同一文档多片命中,每路只保留排名最高的那片。
+def _top_hits_per_doc(hits: list[RagHit], n: int = 2) -> list[RagHit]:
+    """融合前按文档限额:同一文档多片命中,每路最多保留排名最高的 n 片(n=2)。
 
-    RRF 的排名单位应是文档而非分片——长文档切块多,若按片计分会把
-    「一篇文档很多片都沾边」误抬到「真正的目标文档」之上。返回仍带最佳片原文。
+    2026-09-29 初版为每文档只留 1 片:RRF 的排名单位偏向文档而非分片,防止
+    长文档靠块数碾压真正的目标文档。2026-12-05 评测归因发现该去重过于激进:
+    miss 正例中 81% 在单路 top-40 内却被「每文档 1 片」提前砍掉,融合实验
+    (同一评测集离线重放)显示放宽到 2 片 Recall@5 由 47.0% 升至 52.9%,
+    而 3 片仅再 +0.4pp 且单文档可占 top5 三席、多样性受损——故取 2:
+    既保留防碾压的初衷,又让同文档内第二相关的分片有机会进入融合。
     """
-    seen: set[str] = set()
+    seen: dict[str, int] = {}
     out: list[RagHit] = []
     for h in hits:
         doc = h.key.split("#", 1)[0]
-        if doc in seen:
-            continue
-        seen.add(doc)
-        out.append(h)
+        seen[doc] = seen.get(doc, 0) + 1
+        if seen[doc] <= n:
+            out.append(h)
     return out
 
 
@@ -719,8 +722,9 @@ async def doc_hybrid_search(root: Path, query: str, limit: int = 5,
     # 2026-10-21 精排:融合取放大候选交 rerank(未配置时 rerank_hits 原样截断)
     # 2026-10-28 多变体成路后 rrf_fuse 直接吃多路;rerank 仍传原 query
     # 锚定用户真实意图(变体只扩召回面,不污染精排)
-    fused = rrf_fuse(*[_first_hit_per_doc(p) for p in knn_paths],
-                     *[_first_hit_per_doc(p) for p in fts_paths])[:max(limit * 3, limit)]
+    # 2026-12-05 融合前去重放宽:每文档 1 片 → 2 片(评测归因驱动,详见函数注释)
+    fused = rrf_fuse(*[_top_hits_per_doc(p) for p in knn_paths],
+                     *[_top_hits_per_doc(p) for p in fts_paths])[:max(limit * 3, limit)]
     return await rerank_hits(query, fused, limit, rerank_fn)
 
 
