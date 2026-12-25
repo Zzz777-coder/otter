@@ -443,3 +443,139 @@ def test_rewrite_fn_env_config(monkeypatch):
     monkeypatch.setenv("OTTER_QUERY_REWRITE_API_KEY", "sk-rw")
     fn2 = build_rewrite_fn_from_env()
     assert "siliconflow" in fn2._base and fn2._key == "sk-rw"
+
+
+# ── 2026-12-25 生产级重构回归与工程健壮性验收 ──────────────────────────
+
+def test_structural_chunk_markdown_and_csv():
+    """结构感知分片:Markdown 注入章节标题链,CSV 每片保留首行表头。"""
+    from otter.rag import chunk_document
+
+    md = "# Project-Lumen\n\n## 2. 熔断\n\n" + ("背景描述。" * 80) + "\n\n### 2.1 错误码\n\n返回 ERR_4092。"
+    md_chunks = chunk_document(md, "projects/lumen.md", size=220, overlap=30)
+    assert any("Project-Lumen" in c and "2.1 错误码" in c and "ERR_4092" in c for c in md_chunks)
+
+    csv_lines = ["id,name,price"] + [f"R-{i:03d},商品名称{i},{100 + i}" for i in range(40)]
+    csv_chunks = chunk_document("\n".join(csv_lines), "finance/items.csv", size=240)
+    assert len(csv_chunks) >= 3
+    # 每一片表格分片必须带表头,防止后半段丢失列名
+    assert all("id,name,price" in c for c in csv_chunks)
+
+
+def test_cjk_natural_query_lexical_recall(tmp_path: Path):
+    """中文自然语言长问句词法救活:无空格长句也能经 2/3-gram + BM25 稳定命中。"""
+    root = tmp_path.resolve()
+    (root / "pet.md").write_text("# 养猫记录\n\n橘猫吃含三文鱼油的罐头容易软便拉稀。\n", encoding="utf-8")
+    (root / "car.md").write_text("# 养车记录\n\n上次保养在西丽龙珠大道门店完成。\n", encoding="utf-8")
+
+    hits = asyncio.run(doc_hybrid_search(root, "家里那只橘猫吃了带三文鱼油的猫罐头会拉肚子吗？", limit=3))
+    assert hits and "pet.md" in hits[0].key
+
+    # 含双引号查询不抛 OperationalError 且可正常召回
+    hits_q = asyncio.run(doc_hybrid_search(root, '查找 "三文鱼油" 罐头', limit=3))
+    assert hits_q and "pet.md" in hits_q[0].key
+
+
+def test_zombie_cleanup_and_stale_vec_recovery_and_model_switch(tmp_path: Path):
+    """工程健壮性三连:删文件清僵尸 + 降级半入库自愈 + 同维换模型自动重建。"""
+    from otter.rag import _DOC_INDEX
+
+    root = tmp_path.resolve()
+    keep = root / "keep.md"
+    ghost = root / "ghost.md"
+    keep.write_text("# 保留\n\n常规巡检文档。\n", encoding="utf-8")
+    ghost.write_text("# 临时\n\n僵尸暗号 ZOMBIE_999。\n", encoding="utf-8")
+
+    asyncio.run(doc_hybrid_search(root, "ZOMBIE_999", limit=3))
+    ghost.unlink()
+    hits = asyncio.run(doc_hybrid_search(root, "ZOMBIE_999", limit=3))
+    assert all("ghost.md" not in h.key for h in hits)
+    _DOC_INDEX.pop(root, None)
+
+    # 降级半入库自愈:首轮建 dim=3 向量索引,次轮新增文件时 embed 中途报错走词法入库,第三轮恢复后必须补写向量
+    root2 = (tmp_path / "half").resolve()
+    root2.mkdir()
+    (root2 / "a.md").write_text("每天坐地铁早高峰通勤。\n", encoding="utf-8")
+
+    async def ok_embed(texts):
+        return _semantic_embed(texts)
+
+    asyncio.run(doc_hybrid_search(root2, "地铁", limit=2, embed_fn=ok_embed))
+    (root2 / "b.md").write_text("红富士苹果富含维C。\n", encoding="utf-8")
+
+    async def fail_embed(texts):
+        raise TimeoutError("transient")
+
+    asyncio.run(doc_hybrid_search(root2, "红富士", limit=2, embed_fn=fail_embed))
+    hits2 = asyncio.run(doc_hybrid_search(root2, "哪种水果营养好", limit=2, embed_fn=ok_embed))
+    assert hits2 and any("b.md" in h.key for h in hits2)
+    _DOC_INDEX.pop(root2, None)
+
+    # 同维度(dim=4)切换不同模型自动重建防混表
+    root3 = (tmp_path / "switch").resolve()
+    root3.mkdir()
+    (root3 / "alpha.md").write_text("网关熔断阈值说明。\n", encoding="utf-8")
+    (root3 / "beta.md").write_text("周末买菜清单。\n", encoding="utf-8")
+
+    class _ModelStub:
+        def __init__(self, model: str, axis: int) -> None:
+            self.model = model
+            self._axis = axis
+
+        async def embed_documents(self, texts: list[str]) -> list[list[float]]:
+            out = []
+            for t in texts:
+                v = [0.0, 0.0, 0.0, 0.0]
+                v[self._axis if "网关" in t else self._axis + 1] = 1.0
+                out.append(v)
+            return out
+
+        async def embed_queries(self, queries: list[str]) -> list[list[float]]:
+            v = [0.0, 0.0, 0.0, 0.0]
+            v[self._axis] = 1.0
+            return [v for _ in queries]
+
+    asyncio.run(doc_hybrid_search(root3, "探针", limit=2, embed_client=_ModelStub("m-A", 0)))
+    hits3 = asyncio.run(doc_hybrid_search(root3, "无词面语义探针", limit=2, embed_client=_ModelStub("m-B", 2)))
+    assert hits3 and hits3[0].key.startswith("alpha.md")
+    _DOC_INDEX.pop(root3, None)
+
+
+def test_weighted_rrf_and_symlink_and_no_extra_probe(tmp_path: Path):
+    """加权 RRF + 软链目录安全 + 已建库零多余 probe 请求验收。"""
+    from otter.rag import _DOC_INDEX
+
+    a = [RagHit(key="orig", text="o")]
+    b = [RagHit(key="var1", text="v1")]
+    c = [RagHit(key="var2", text="v2")]
+    fused = rrf_fuse(a, b, c, weights=[1.0, 0.4, 0.4])
+    assert fused[0].key == "orig"
+
+    real_dir = (tmp_path / "real").resolve()
+    real_dir.mkdir()
+    (real_dir / "s.md").write_text("软链安全代号 SYMLINK_OK_1。\n", encoding="utf-8")
+    link_dir = tmp_path / "link"
+    link_dir.symlink_to(real_dir)
+
+    calls = {"docs": 0, "queries": 0}
+
+    class _CountingClient:
+        model = "stub-m1"
+
+        async def embed_documents(self, texts: list[str]) -> list[list[float]]:
+            calls["docs"] += len(texts)
+            return [[1.0, 0.0, 0.0] for _ in texts]
+
+        async def embed_queries(self, queries: list[str]) -> list[list[float]]:
+            calls["queries"] += len(queries)
+            return [[1.0, 0.0, 0.0] for _ in queries]
+
+    client = _CountingClient()
+    hits = asyncio.run(doc_hybrid_search(link_dir, "SYMLINK_OK_1", limit=2, embed_client=client))
+    assert hits and "s.md" in hits[0].key
+    calls["docs"] = 0
+    calls["queries"] = 0
+    # 二次查询:索引已存在且无变更 → docs 侧零 probe 调用,只剩 1 次 query embed
+    asyncio.run(doc_hybrid_search(link_dir, "SYMLINK_OK_1", limit=2, embed_client=client))
+    assert calls["docs"] == 0 and calls["queries"] == 1
+    _DOC_INDEX.pop(real_dir, None)

@@ -1,0 +1,52 @@
+{
+  "run_name": "holdout30_before_lexical",
+  "mode": "lexical",
+  "split": "holdout_30",
+  "n": 30,
+  "docs_sha256": "dfbe91f513dc04bbb86041eb62d1676b2ac991b2b712c716e51db8b8b479ef5e",
+  "split_sha256": "0d0e1013dafe103ad92e583dccd2eda6d619cda46592df8762972c7f1924e496",
+  "embed_model": null,
+  "use_rerank": false,
+  "use_rewrite": false,
+  "retrieval": {
+    "doc_recall_at_k": 0.6333,
+    "anchor_recall_at_k": 0.4,
+    "doc_mrr": 0.5222,
+    "anchor_mrr": 0.3028,
+    "total_elapsed_s": 0.34,
+    "steady_p50_ms": 6.9,
+    "steady_p95_ms": 18.4
+  },
+  "by_category": {
+    "bilingual_code": {
+      "n": 6,
+      "doc_recall": 0.5,
+      "anchor_recall": 0.3333,
+      "anchor_mrr": 0.25
+    },
+    "exact_code_version": {
+      "n": 6,
+      "doc_recall": 0.8333,
+      "anchor_recall": 0.8333,
+      "anchor_mrr": 0.7083
+    },
+    "long_doc_section": {
+      "n": 6,
+      "doc_recall": 1.0,
+      "anchor_recall": 0.3333,
+      "anchor_mrr": 0.25
+    },
+    "structured_table": {
+      "n": 6,
+      "doc_recall": 0.8333,
+      "anchor_recall": 0.5,
+      "anchor_mrr": 0.3055
+    },
+    "zh_colloquial": {
+      "n": 6,
+      "doc_recall": 0.0,
+      "anchor_recall": 0.0,
+      "anchor_mrr": 0.0
+    }
+  }
+}

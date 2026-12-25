@@ -9,7 +9,7 @@
   <meta http-equiv="Cache-Control" content="no-store, no-cache, must-revalidate" />
   <title>otter</title>
   <!-- 2026-09-22:版本查询串绕 WKWebView 静态缓存;marked(MIT)标准 markdown 渲染 -->
-  <link rel="stylesheet" href="style.css?v=compactfix3" /><!-- compactfix3:压缩卡 flex-shrink:0 高度塌陷修复(compactfix2:对比度提权) -->
+  <link rel="stylesheet" href="style.css?v=evaltoggle1" /><!-- 2026-12-22:设置页新增外部评测写入桌面版开关 -->
 </head>
 <body>
   <!-- 左侧图标栏 -->
@@ -141,11 +141,22 @@
 
   <!-- 设置页 -->
   <div class="page" id="page-settings">
+    <!-- 2026-12-22 新增:外部评测记录写入桌面版开关(持久化到 ~/.otter/eval_prefs.json) -->
+    <div class="eval-pref-card">
+      <div class="eval-pref-info">
+        <div class="eval-pref-title">记录外部评测任务到桌面版</div>
+        <div class="eval-pref-desc">开启后，外部评测框架（如 sc-agent-eval）调用 otter 时会自动将对话与运行历史写入对应项目工作区，仍强制关闭长期记忆防污染。</div>
+      </div>
+      <label class="eval-switch" title="切换外部评测记录入库">
+        <input type="checkbox" id="evalRecordToggle" />
+        <span class="eval-slider"></span>
+      </label>
+    </div>
     <pre id="settingsBox" class="panel"></pre>
   </div>
 
   <footer id="statusbar">启动中…</footer>
   <script src="marked.min.js?v=1"></script>
-  <script src="app.js?v=compactfix1"></script><!-- compactfix1:压缩卡回放+去重+补发(戳换全新串:WKWebView 疑似缓存旧 d,全新URL必拉新) -->
+  <script src="app.js?v=evaltoggle1"></script><!-- 2026-12-22:设置页外部评测开关联动 -->
 </body>
 </html>

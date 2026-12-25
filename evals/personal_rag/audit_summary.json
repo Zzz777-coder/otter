@@ -1,0 +1,143 @@
+{
+  "reconciled_runs_count": 12,
+  "reconciled_runs": [
+    {
+      "run": "dev20_before_hybrid_bgem3",
+      "n": 20,
+      "status": "OK"
+    },
+    {
+      "run": "dev20_before_lexical",
+      "n": 20,
+      "status": "OK"
+    },
+    {
+      "run": "dev20_closed_book",
+      "n": 20,
+      "status": "OK"
+    },
+    {
+      "run": "dev20_v1_hybrid_bgem3",
+      "n": 20,
+      "status": "OK"
+    },
+    {
+      "run": "dev20_v1_lexical",
+      "n": 20,
+      "status": "OK"
+    },
+    {
+      "run": "dev20_v2_hybrid_qwen3",
+      "n": 20,
+      "status": "OK"
+    },
+    {
+      "run": "dev20_v2_qwen3_rewrite",
+      "n": 20,
+      "status": "OK"
+    },
+    {
+      "run": "holdout30_after_hybrid_qwen3",
+      "n": 30,
+      "status": "OK"
+    },
+    {
+      "run": "holdout30_after_lexical",
+      "n": 30,
+      "status": "OK"
+    },
+    {
+      "run": "holdout30_before_hybrid_bgem3",
+      "n": 30,
+      "status": "OK"
+    },
+    {
+      "run": "holdout30_before_lexical",
+      "n": 30,
+      "status": "OK"
+    },
+    {
+      "run": "holdout30_closed_book",
+      "n": 30,
+      "status": "OK"
+    }
+  ],
+  "paired_ledgers": {
+    "holdout30_lexical_anchor": {
+      "metric": "anchor_hit",
+      "n": 30,
+      "before_rate": 0.4,
+      "after_rate": 0.9,
+      "delta_pp": 50.0,
+      "both_pass": 12,
+      "both_fail": 3,
+      "improved": 15,
+      "regressed": 0,
+      "improved_qids": [
+        "PKB-01",
+        "PKB-02",
+        "PKB-03",
+        "PKB-05",
+        "PKB-06",
+        "PKB-09",
+        "PKB-14",
+        "PKB-15",
+        "PKB-17",
+        "PKB-19",
+        "PKB-29",
+        "PKB-40",
+        "PKB-43",
+        "PKB-47",
+        "PKB-50"
+      ],
+      "regressed_qids": [],
+      "mcnemar_exact_p": 6e-05
+    },
+    "holdout30_hybrid_anchor": {
+      "metric": "anchor_hit",
+      "n": 30,
+      "before_rate": 0.9,
+      "after_rate": 0.9,
+      "delta_pp": 0.0,
+      "both_pass": 25,
+      "both_fail": 1,
+      "improved": 2,
+      "regressed": 2,
+      "improved_qids": [
+        "PKB-43",
+        "PKB-47"
+      ],
+      "regressed_qids": [
+        "PKB-19",
+        "PKB-37"
+      ],
+      "mcnemar_exact_p": 1.0
+    },
+    "holdout30_hybrid_qa": {
+      "metric": "qa_pass",
+      "n": 30,
+      "before_rate": 0.8333,
+      "after_rate": 0.9,
+      "delta_pp": 6.67,
+      "both_pass": 23,
+      "both_fail": 1,
+      "improved": 4,
+      "regressed": 2,
+      "improved_qids": [
+        "PKB-42",
+        "PKB-43",
+        "PKB-45",
+        "PKB-47"
+      ],
+      "regressed_qids": [
+        "PKB-19",
+        "PKB-37"
+      ],
+      "mcnemar_exact_p": 0.6875
+    }
+  },
+  "figures": [
+    "/Users/zzz777/otter/evals/personal_rag/figures/fig1_cmedqa_ablation.png",
+    "/Users/zzz777/otter/evals/personal_rag/figures/fig2_holdout30_before_after.png"
+  ]
+}

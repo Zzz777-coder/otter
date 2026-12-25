@@ -1,0 +1,243 @@
+[
+  {
+    "qid": "PKB-04",
+    "category": "zh_colloquial",
+    "question": "今年体检完医生说我哪两项血液化验结果稍微偏离正常，要求明年春天单独再去抽血复查？",
+    "gold_doc": "notes/health_checkup_2026.md",
+    "gold_anchor": "448",
+    "answer_must_contain": [
+      "尿酸",
+      "维生素 D"
+    ],
+    "answer_must_not_contain": []
+  },
+  {
+    "qid": "PKB-07",
+    "category": "zh_colloquial",
+    "question": "今年秋天喝到最满意的那款埃塞豆子手冲时，我定下来的冲泡水温和总萃取时长各是多少？",
+    "gold_doc": "notes/coffee_brewing_log.md",
+    "gold_anchor": "GUJI-2609",
+    "answer_must_contain": [
+      "92",
+      "2 分 05 秒"
+    ],
+    "answer_must_not_contain": []
+  },
+  {
+    "qid": "PKB-08",
+    "category": "zh_colloquial",
+    "question": "我那台白色家用车上次是在哪家门店做的保养，接待我的服务顾问姓什么？",
+    "gold_doc": "notes/car_maintenance_log.md",
+    "gold_anchor": "西丽龙珠大道",
+    "answer_must_contain": [
+      "西丽龙珠大道",
+      "唐"
+    ],
+    "answer_must_not_contain": []
+  },
+  {
+    "qid": "PKB-10",
+    "category": "zh_colloquial",
+    "question": "准备去云南沙溪和腾冲过年自驾时，行李里特别叮嘱要带哪两类东西免得受冻或现场花冤枉钱？",
+    "gold_doc": "finance_assets/travel_itinerary.md",
+    "gold_anchor": "泳帽",
+    "answer_must_contain": [
+      "泳帽",
+      "冲锋衣"
+    ],
+    "answer_must_not_contain": []
+  },
+  {
+    "qid": "PKB-11",
+    "category": "long_doc_section",
+    "question": "Project-Lumen 升级后要是出现连接数抖动，文档建议执行的紧急摘流命令和切回的旧槽位名分别是什么？",
+    "gold_doc": "projects/project_lumen.md",
+    "gold_anchor": "slot-B2",
+    "answer_must_contain": [
+      "lumenctl drain --grace 45s",
+      "slot-B2"
+    ],
+    "answer_must_not_contain": []
+  },
+  {
+    "qid": "PKB-13",
+    "category": "long_doc_section",
+    "question": "Project-Kestrel 的每周倒排索引全量合并是在星期几几点几分自动触发的？",
+    "gold_doc": "projects/project_kestrel.md",
+    "gold_anchor": "02:40",
+    "answer_must_contain": [
+      "周三",
+      "02:40"
+    ],
+    "answer_must_not_contain": []
+  },
+  {
+    "qid": "PKB-16",
+    "category": "long_doc_section",
+    "question": "Project-Quartz 判定两张连拍照片疑似重复的感知哈希汉明距离阈值是多少，冷备密钥 U 盘编号叫什么？",
+    "gold_doc": "projects/project_quartz.md",
+    "gold_anchor": "Q-KEY-09",
+    "answer_must_contain": [
+      "6",
+      "Q-KEY-09"
+    ],
+    "answer_must_not_contain": []
+  },
+  {
+    "qid": "PKB-18",
+    "category": "long_doc_section",
+    "question": "我自己在 RAG 阅读批注里写死的“结构化分片必须注入路径和章节标题链”那条准则编号是什么？",
+    "gold_doc": "notes/reading_notes_rag.md",
+    "gold_anchor": "RULE-RAG-04",
+    "answer_must_contain": [
+      "RULE-RAG-04"
+    ],
+    "answer_must_not_contain": []
+  },
+  {
+    "qid": "PKB-23",
+    "category": "exact_code_version",
+    "question": "报错 ERR_6214 会把损坏的源文件挪到哪个隔离目录里？",
+    "gold_doc": "projects/project_verve.md",
+    "gold_anchor": "quarantine_audio/",
+    "answer_must_contain": [
+      "quarantine_audio"
+    ],
+    "answer_must_not_contain": []
+  },
+  {
+    "qid": "PKB-24",
+    "category": "exact_code_version",
+    "question": "经过 8 月、9 月、11 月三次会议调整后，目前最终生效的一线城市差旅住宿报销上限是每晚多少钱？",
+    "gold_doc": "meetings/2026-11-15_sync.md",
+    "gold_anchor": "680 元",
+    "answer_must_contain": [
+      "680"
+    ],
+    "answer_must_not_contain": []
+  },
+  {
+    "qid": "PKB-25",
+    "category": "exact_code_version",
+    "question": "最新生效的云端 API 月度费用硬熔断上限调整到了多少元？",
+    "gold_doc": "meetings/2026-11-15_sync.md",
+    "gold_anchor": "980 元",
+    "answer_must_contain": [
+      "980"
+    ],
+    "answer_must_not_contain": []
+  },
+  {
+    "qid": "PKB-26",
+    "category": "exact_code_version",
+    "question": "公共测试服务器的每周例行重启窗口后来改到了星期几凌晨几点？",
+    "gold_doc": "meetings/2026-10-22_sync.md",
+    "gold_anchor": "03:15",
+    "answer_must_contain": [
+      "周二",
+      "03:15"
+    ],
+    "answer_must_not_contain": []
+  },
+  {
+    "qid": "PKB-33",
+    "category": "bilingual_code",
+    "question": "Lumen 网关配置里，免限流的白名单网段（exempt_cidrs）有哪两个，令牌桶突发上限是多少？",
+    "gold_doc": "configs/gateway_rules.yaml",
+    "gold_anchor": "10.66.0.0/24",
+    "answer_must_contain": [
+      "10.66.0.0/24",
+      "192.168.50.0/24",
+      "45"
+    ],
+    "answer_must_not_contain": []
+  },
+  {
+    "qid": "PKB-34",
+    "category": "bilingual_code",
+    "question": "网关配置文件中，哪些 HTTP 状态码会触发重试，退避基础毫秒数和最大重试次数是多少？",
+    "gold_doc": "configs/gateway_rules.yaml",
+    "gold_anchor": "backoff_base_ms",
+    "answer_must_contain": [
+      "502",
+      "503",
+      "504",
+      "350",
+      "3"
+    ],
+    "answer_must_not_contain": []
+  },
+  {
+    "qid": "PKB-38",
+    "category": "bilingual_code",
+    "question": "我的阅读批注同步脚本每处理多少条提交一次事务，遇到笔记冲突时采用什么策略名？",
+    "gold_doc": "configs/sync_cli.py",
+    "gold_anchor": "keep_both_with_timestamp",
+    "answer_must_contain": [
+      "35",
+      "keep_both_with_timestamp"
+    ],
+    "answer_must_not_contain": []
+  },
+  {
+    "qid": "PKB-39",
+    "category": "bilingual_code",
+    "question": "本地 Ollama 配置文件里，夜间摘要（nightly_summary）用的是哪个模型、上下文长度和温度分别是多少？",
+    "gold_doc": "configs/local_llm.json",
+    "gold_anchor": "qwen2.5:14b-instruct",
+    "answer_must_contain": [
+      "qwen2.5:14b-instruct",
+      "16384",
+      "0.15"
+    ],
+    "answer_must_not_contain": []
+  },
+  {
+    "qid": "PKB-41",
+    "category": "structured_table",
+    "question": "2026 年账单记录里，给橘猫年糕打疫苗驱虫花了多少钱，是在哪家医院付的？",
+    "gold_doc": "finance_assets/2026_expenses.csv",
+    "gold_anchor": "430",
+    "answer_must_contain": [
+      "430",
+      "瑞鹏宠物医院"
+    ],
+    "answer_must_not_contain": []
+  },
+  {
+    "qid": "PKB-44",
+    "category": "structured_table",
+    "question": "家庭设备清单里，群晖 NAS-DS923 的内网 IP、摆放位置和质保截止日期分别是多少？",
+    "gold_doc": "finance_assets/home_devices.csv",
+    "gold_anchor": "192.168.50.10",
+    "answer_must_contain": [
+      "192.168.50.10",
+      "2028-03-15"
+    ],
+    "answer_must_not_contain": []
+  },
+  {
+    "qid": "PKB-48",
+    "category": "structured_table",
+    "question": "我借出去的书里，陈墨和周航目前分别还有哪本书没有归还？",
+    "gold_doc": "finance_assets/book_loans.csv",
+    "gold_anchor": "L-102",
+    "answer_must_contain": [
+      "编写可读代码的艺术",
+      "SRE运维解密"
+    ],
+    "answer_must_not_contain": []
+  },
+  {
+    "qid": "PKB-49",
+    "category": "structured_table",
+    "question": "2027 年春节云南行程里，沙溪和腾冲两家酒店的预订确认号分别是什么？",
+    "gold_doc": "finance_assets/travel_itinerary.md",
+    "gold_anchor": "YN-SX-3319",
+    "answer_must_contain": [
+      "YN-SX-3319",
+      "YN-TC-6072"
+    ],
+    "answer_must_not_contain": []
+  }
+]

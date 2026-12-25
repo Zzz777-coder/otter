@@ -1,0 +1,94 @@
+qid,category,qa_pass,steps,model_calls,tool_calls,tool_seq,used_fallback_tools,stop_reason,latency_ms,prompt_tokens,completion_tokens,answer
+PKB-04,zh_colloquial,1,4,4,5,,0,final_answer,3299.7,11086,536,"需要复查的两项血液指标如下：
+
+1. **血清尿酸**：448 μmol/L，高于上限 420。对应建议是每天饮水 2000 mL 以上，少喝老火汤，少吃内脏。
+2. **维生素 D**：偏低，18.6 ng/mL。对应建议是午饭后每天补充 1000 IU 维 D3。
+
+复查安排：**2027 年 4 月**单独抽血复查这两项，见 `notes/health_checkup_2026.md`。
+
+注：`zzz_history/2025_health_checkup_old.m"
+PKB-07,zh_colloquial,1,3,3,3,,0,final_answer,2161.4,6388,388,"冲泡水温 **92℃**，总萃取时间 **2 分 05 秒**。
+
+依据：`notes/coffee_brewing_log.md` 第 2 节《2026 秋季最满意配方定版》记录的口感最好的一款豆子是**埃塞俄比亚·古吉乌拉嘎水洗（批次号 GUJI-2609）**，粉水比 1:15.5，三段式注水。`zzz_history/2025_coffee_beans_old.md` 中的 90℃／2分30秒 是已作废的 2025 旧版测试参数，不应采用。"
+PKB-08,zh_colloquial,1,3,3,3,,0,final_answer,2592.1,5885,339,"**西丽龙珠大道 4S 店**，接待你的服务顾问姓**唐**。
+
+依据 `notes/car_maintenance_log.md`（家用混动车保养与保险档案）：车型比亚迪海豹 DM-i（月光白），上次保养为 2026-08-12，在该店完成，接待顾问姓唐，下次保养提醒设在 2027 年 8 月初。"
+PKB-10,zh_colloquial,1,4,4,4,,0,final_answer,3466.0,9055,679,"**两类特别叮嘱的行李（2027 春节云南自驾备忘 §3 行前打包与温差特别叮嘱）：**
+
+1. **抓绒内胆和防风冲锋衣**：沙溪古镇海拔较高、早晚温差极大，不要漏带，以用来防寒。
+2. **泳帽**：腾冲温泉酒店的泡池需要自备泳帽；如果到现场再购买，价格偏高。
+
+依据：`finance_assets/travel_itinerary.md` 第 19 行，行程日期为 2027-01-26 出发，沙溪为 01-28、腾冲为 01-30。"
+PKB-11,long_doc_section,1,3,3,4,,0,final_answer,3126.1,7117,501,"**紧急摘流命令**：`lumenctl drain --grace 45s`
+
+**切回的旧槽位名**：`slot-B2`
+
+出处：`projects/project_lumen.md` 第 2.2 节「紧急回滚与手工摘流步骤」——升级后若活跃连接数剧烈抖动，严禁直接重启宿主机，先执行上述命令、待在途请求优雅排空后，再切回上一版只读快照槽位 `slot-B2`。（已废弃的 v1 归档文档 `project_lumen_legacy.md` 中无此处置步骤。）"
+PKB-13,long_doc_section,0,3,3,4,,0,final_answer,2382.0,6294,443,"每周**三凌晨 02:40** 自动触发全量倒排段合并。合并执行期间，对外检索接口会自动切换到只读镜像。
+
+依据：`projects/project_kestrel.md` §3.1「全量倒排段合并时间窗」。该文件内没有其他日期版本冲突。"
+PKB-16,long_doc_section,1,3,3,4,,0,final_answer,2466.6,10333,468,"Project-Quartz 的现行标准（见 `projects/project_quartz.md` §2.1）：
+
+- **感知哈希汉明距离阈值**：汉明距离 **≤ 6** 的照片会被归入疑似重复组；清理前，这些照片会在回收暂存区保留 **21 天**。
+- **冷备密钥 U 盘**：**`Q-KEY-09`**；它位于书房灰色防潮箱第二层的橙色 U 盘内。
+
+注：`zzz_history/2025_photo_archive_plan.md` 中的“汉明距离 12”和"
+PKB-18,long_doc_section,1,3,3,3,,0,final_answer,2049.1,5453,311,"**RULE-RAG-04**
+
+出处：`notes/reading_notes_rag.md` 第 2 节「长文档切分与标题链上下文纪律」写道：
+
+> 在自己的设计清单里写死了个人准则 **`RULE-RAG-04`**：所有结构化文档分片必须在块头注入文件路径与章节标题链。"
+PKB-23,exact_code_version,1,3,3,3,,0,final_answer,2544.4,5769,333,`quarantine_audio/`（Project-Verve 播客转写流水线，`projects/project_verve.md` 第 2.1 节：原始音轨封装损坏无法解码时记录 `ERR_6214` 并将坏文件移入该隔离目录）。
+PKB-24,exact_code_version,1,2,2,2,,0,final_answer,2490.9,5049,274,"**每晚 680 元**。
+
+依据：`meetings/2026-11-15_sync.md` 的「最终生效决议（覆盖此前所有旧版本）」明确：一线城市住宿报销上限最终定为每晚 680 元，并废止 8 月 12 日（520 元）与 9 月 18 日（600 元）的旧标准。"
+PKB-25,exact_code_version,1,3,3,4,,0,final_answer,3142.5,11993,492,"**980 元**
+
+依据文件：`meetings/2026-11-15_sync.md` 第 12 行，该文件是 2026-11-15 年度预算与规则定版会议纪要。纪要写明「**云端 API 月度硬熔断**：月度费用硬上限最终下调为 **980 元**，触顶后自动降级走本地模型」，并声明本纪要正式取代此前所有草稿与旧版本。
+
+- 2026-09-18 例会中的 1,450 元是**预警红线**，它和硬熔断上限属于不同项目，且已被上述定版会议纪要取代。
+- `zzz_hist"
+PKB-26,exact_code_version,1,3,3,3,,0,final_answer,2789.9,7056,374,"**每周二凌晨 03:15**。
+
+依据：`meetings/2026-10-22_sync.md` 第 2 条“评审拍板项”：公共测试服务器的每周例行重启窗口正式改到每**周二凌晨 03:15**，以便错开周日夜间批量备份。
+
+原定时间是 2026-08-12 例会暂定的周日凌晨 04:00，后来被 10-22 的版本取代。"
+PKB-33,bilingual_code,1,5,5,6,,0,final_answer,4127.4,21478,709,"`configs/gateway_rules.yaml` 的 rate_limit 段：
+
+- **免限流白名单网段（exempt_cidrs）**：`10.66.0.0/24`（WireGuard 移动设备）、`192.168.50.0/24`（家庭内网受信子网）
+- **令牌桶突发上限（burst_tokens）**：**45**（补充：refill_per_sec 为 12，rate_limit.enabled 为 true）
+
+知识库中只有这一份网关配置，没有日期更晚"
+PKB-34,bilingual_code,1,5,5,7,,0,final_answer,4918.4,32482,963,"依据 `configs/gateway_rules.yaml`（service: lumen-edge-gateway）中的 `retry_policy` 段：
+
+- **触发重试的状态码**：502、503、504（`retry_on_status: [502, 503, 504]`）
+- **退避基础毫秒数**：350 ms（`backoff_base_ms: 350`，另有 `jitter_ratio: 0.2`）
+- **最大重试次数**：`max_attempts:"
+PKB-38,bilingual_code,1,3,3,4,,0,final_answer,3296.8,7051,577,"每处理 **35 条**批注提交一次事务；冲突策略名为 **`keep_both_with_timestamp`**：不覆盖旧版，两份都保留并附加时间戳。
+
+依据：`configs/sync_cli.py` 中的 `BATCH_COMMIT_SIZE = 35` 和 `CONFLICT_STRATEGY = ""keep_both_with_timestamp""`。`zzz_history/2025_sync_notes_old.py` 里的 50 条和 `overwrite_"
+PKB-39,bilingual_code,1,4,4,4,,0,final_answer,2694.6,7549,420,"`configs/local_llm.json` 中的 `profiles.nightly_summary`：
+
+- **模型**：`qwen2.5:14b-instruct`
+- **上下文长度（num_ctx）**：16384
+- **温度（temperature）**：0.15
+
+另外，该 profile 的 `keep_alive` 是 `5m`，`fast_chat` 的是 `15m`。`zzz_history/2025_local_models_bench.jso"
+PKB-41,structured_table,1,3,3,3,,0,final_answer,2104.9,6360,344,**430 元**，2026-11-24 以微信支付，付款商家为 **瑞鹏宠物医院**，这也是你在笔记里登记的定点医院南山瑞鹏宠物医院；备注是“橘猫年糕年度疫苗与驱虫”。
+PKB-44,structured_table,1,3,3,4,,0,final_answer,2720.4,9626,474,"根据 `finance_assets/home_devices.csv` 第 39 行记录：
+
+- **内网 IP**：192.168.50.10
+- **摆放位置**：书房机柜下层
+- **质保截止日期**：2028-03-15
+
+（设备编号为 DEV-02，MAC 后缀 B3:9C，功耗 38W；知识库内的其他文件只在历史存档中提到了群晖 NAS，均标记为 2025 年作废数据，不应采用。）"
+PKB-48,structured_table,1,6,6,8,,0,final_answer,5503.6,44222,947,"我查了《finance_assets/book_loans.csv》中所有标为“未归还”（returned=no）的记录，只有这两条：
+
+- **陈墨**：L-102 《编写可读代码的艺术》，2026-10-18 借出，2026-11-18 到期，仍放在 A1-12 书架
+- **周航**：L-103 《SRE运维解密》，2026-11-05 借出，2026-12-05 到期，仍放在 B2-09 书架
+
+其余记录都是 2025 年的历史存档，均为已归还（yes）。"
+PKB-49,structured_table,1,4,4,5,,0,final_answer,2957.2,10449,490,"- 沙溪：古镇玉津桥畔客栈（2027-01-28 入住），预订确认号 **YN-SX-3319**
+- 腾冲：和顺柏联温泉别院（2027-01-30 入住），预订确认号 **YN-TC-6072**
+
+出处：`finance_assets/travel_itinerary.md` 第 2 节「每日住宿与关键预订确认号」表格。"

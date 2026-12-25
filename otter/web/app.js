@@ -1687,4 +1687,25 @@ $("#reloadSkills").addEventListener("click", loadSkills);
 
 async function loadSettings() {
   $("#settingsBox").textContent = await window.pywebview.api.get_settings();
+  // 2026-12-22 新增:同步设置页外部评测写入桌面版开关状态
+  const toggle = $("#evalRecordToggle");
+  if (toggle && window.pywebview && window.pywebview.api.get_eval_prefs) {
+    try {
+      const prefs = await window.pywebview.api.get_eval_prefs();
+      toggle.checked = !!(prefs && prefs.record_eval_to_gui);
+    } catch (e) { /* 兼容旧后端桩 */ }
+  }
+}
+// 2026-12-22 新增:点击设置页开关时实时持久化到 ~/.otter/eval_prefs.json 并刷新设置文本
+const _evalToggleEl = $("#evalRecordToggle");
+if (_evalToggleEl) {
+  _evalToggleEl.addEventListener("change", async () => {
+    if (!window.pywebview || !window.pywebview.api.set_eval_record_gui) return;
+    const on = !!_evalToggleEl.checked;
+    await window.pywebview.api.set_eval_record_gui(on);
+    $("#settingsBox").textContent = await window.pywebview.api.get_settings();
+    $("#statusbar").textContent = on
+      ? "已开启：外部评测调用 otter 时将自动写入对应项目桌面版历史（仍关闭记忆）"
+      : "已关闭：外部评测调用 otter 将在临时目录纯隔离运行";
+  });
 }

@@ -1,0 +1,361 @@
+[
+  {
+    "qid": "PKB-01",
+    "category": "zh_colloquial",
+    "question": "家里那只橘猫吃了哪种成分的猫罐头会拉肚子，以后买罐头要躲开什么？",
+    "gold_doc": "notes/pet_niangao_care.md",
+    "gold_anchor": "三文鱼油",
+    "answer_must_contain": [
+      "三文鱼油"
+    ],
+    "answer_must_not_contain": []
+  },
+  {
+    "qid": "PKB-02",
+    "category": "zh_colloquial",
+    "question": "要是出差超过三天家里没人照顾猫咪，平时习惯麻烦小区里哪位邻居帮忙上门喂食铲屎？",
+    "gold_doc": "notes/pet_niangao_care.md",
+    "gold_anchor": "赵阿姨",
+    "answer_must_contain": [
+      "赵阿姨"
+    ],
+    "answer_must_not_contain": []
+  },
+  {
+    "qid": "PKB-03",
+    "category": "zh_colloquial",
+    "question": "如果卧室里的制冷机器往下滴水，我之前记过自己怎么先动手处理而不是马上叫维修师傅？",
+    "gold_doc": "notes/apartment_moving_guide.md",
+    "gold_anchor": "排水软管",
+    "answer_must_contain": [
+      "排水软管"
+    ],
+    "answer_must_not_contain": []
+  },
+  {
+    "qid": "PKB-05",
+    "category": "zh_colloquial",
+    "question": "厨房里烧热水那个机器的排烟检修口藏在天花板哪块板子上面？",
+    "gold_doc": "notes/apartment_moving_guide.md",
+    "gold_anchor": "第二块铝扣板",
+    "answer_must_contain": [
+      "第二块"
+    ],
+    "answer_must_not_contain": []
+  },
+  {
+    "qid": "PKB-06",
+    "category": "zh_colloquial",
+    "question": "如果家里冰箱里的绿叶菜或者鲜牛奶快过期了，树莓派那个小助手会提前几天在看板上发黄灯提醒？",
+    "gold_doc": "projects/project_saffron.md",
+    "gold_anchor": "提前 **2 天**",
+    "answer_must_contain": [
+      "2"
+    ],
+    "answer_must_not_contain": []
+  },
+  {
+    "qid": "PKB-09",
+    "category": "zh_colloquial",
+    "question": "家里密码本的纸质应急恢复卡现在最新收在房间什么地方，放在什么颜色的盒子里？",
+    "gold_doc": "meetings/2026-12-18_security.md",
+    "gold_anchor": "VAULT-C3",
+    "answer_must_contain": [
+      "VAULT-C3",
+      "蓝色"
+    ],
+    "answer_must_not_contain": []
+  },
+  {
+    "qid": "PKB-12",
+    "category": "long_doc_section",
+    "question": "Project-Lumen 内部的 TLS 自签证书每隔多少天自动续签一次？",
+    "gold_doc": "projects/project_lumen.md",
+    "gold_anchor": "75 天",
+    "answer_must_contain": [
+      "75"
+    ],
+    "answer_must_not_contain": []
+  },
+  {
+    "qid": "PKB-14",
+    "category": "long_doc_section",
+    "question": "Project-Verve 播客转写里，平均对数概率分低于多少时会触发二阶段大模型精校？",
+    "gold_doc": "projects/project_verve.md",
+    "gold_anchor": "-0.68",
+    "answer_must_contain": [
+      "-0.68"
+    ],
+    "answer_must_not_contain": []
+  },
+  {
+    "qid": "PKB-15",
+    "category": "long_doc_section",
+    "question": "Project-Cobalt 家庭储能系统在电芯超过多少摄氏度或荷电状态低于多少时会强行切断放电，又要降到多少度才恢复？",
+    "gold_doc": "projects/project_cobalt.md",
+    "gold_anchor": "48.5℃",
+    "answer_must_contain": [
+      "48.5",
+      "14%",
+      "39"
+    ],
+    "answer_must_not_contain": []
+  },
+  {
+    "qid": "PKB-17",
+    "category": "long_doc_section",
+    "question": "Project-Amber 邮件提醒器为了防告警风暴，同一个白名单发件人每小时最多发几条紧急短信？",
+    "gold_doc": "projects/project_amber.md",
+    "gold_anchor": "3 条",
+    "answer_must_contain": [
+      "3"
+    ],
+    "answer_must_not_contain": []
+  },
+  {
+    "qid": "PKB-19",
+    "category": "long_doc_section",
+    "question": "Project-Saffron 在常备调料余量跌破百分之多少时，会自动写进哪份周末采购清单文件？",
+    "gold_doc": "projects/project_saffron.md",
+    "gold_anchor": "sams_weekend.txt",
+    "answer_must_contain": [
+      "20%",
+      "sams_weekend.txt"
+    ],
+    "answer_must_not_contain": []
+  },
+  {
+    "qid": "PKB-20",
+    "category": "long_doc_section",
+    "question": "厨房小米 800G 净水器的两种滤芯分别多久换一次，上一次整套换新是在哪一天？",
+    "gold_doc": "notes/apartment_moving_guide.md",
+    "gold_anchor": "2026-04-10",
+    "answer_must_contain": [
+      "24",
+      "12",
+      "2026-04-10"
+    ],
+    "answer_must_not_contain": []
+  },
+  {
+    "qid": "PKB-21",
+    "category": "exact_code_version",
+    "question": "内部错误码 ERR_4092 属于哪个项目，连续失败阈值和半开冷却窗口分别是多少？",
+    "gold_doc": "projects/project_lumen.md",
+    "gold_anchor": "ERR_4092",
+    "answer_must_contain": [
+      "17",
+      "95"
+    ],
+    "answer_must_not_contain": [
+      "ERR_4091"
+    ]
+  },
+  {
+    "qid": "PKB-22",
+    "category": "exact_code_version",
+    "question": "日志里出现错误码 ERR_4093 和 ERR_5108 分别是什么问题，后者会让后台线程暂停几分钟？",
+    "gold_doc": "projects/project_kestrel.md",
+    "gold_anchor": "ERR_5108",
+    "answer_must_contain": [
+      "PDF",
+      "12"
+    ],
+    "answer_must_not_contain": []
+  },
+  {
+    "qid": "PKB-27",
+    "category": "exact_code_version",
+    "question": "Project-Lumen 当前线上 v2 架构的内部管理面板固定监听哪个端口？",
+    "gold_doc": "projects/project_lumen.md",
+    "gold_anchor": "8447",
+    "answer_must_contain": [
+      "8447"
+    ],
+    "answer_must_not_contain": []
+  },
+  {
+    "qid": "PKB-28",
+    "category": "exact_code_version",
+    "question": "涉及数据库表结构改动的 PR 合并门禁，要求至少几名维护人 Approve 以及单测覆盖率不低于多少？",
+    "gold_doc": "meetings/2026-11-15_sync.md",
+    "gold_anchor": "82%",
+    "answer_must_contain": [
+      "2",
+      "82%"
+    ],
+    "answer_must_not_contain": []
+  },
+  {
+    "qid": "PKB-29",
+    "category": "exact_code_version",
+    "question": "年底 NAS 扩容最终拍板采购的硬盘规格、数量和型号代号分别是什么？",
+    "gold_doc": "meetings/2026-12-10_year_end.md",
+    "gold_anchor": "EXOS-X16-LAB",
+    "answer_must_contain": [
+      "4",
+      "16TB",
+      "EXOS-X16-LAB"
+    ],
+    "answer_must_not_contain": []
+  },
+  {
+    "qid": "PKB-30",
+    "category": "exact_code_version",
+    "question": "11 月底宽带断网复盘后，DDNS 轮询间隔缩短到了多少秒，备线 5G 切换触发丢包阈值是几次？",
+    "gold_doc": "meetings/2026-11-29_retro.md",
+    "gold_anchor": "90 秒",
+    "answer_must_contain": [
+      "90",
+      "4"
+    ],
+    "answer_must_not_contain": []
+  },
+  {
+    "qid": "PKB-31",
+    "category": "bilingual_code",
+    "question": "家庭 NAS 夜间加密备份脚本每天几点开始跑，上传限速设了多少 KB/s，采用什么加密算法？",
+    "gold_doc": "configs/nas_backup.py",
+    "gold_anchor": "6400",
+    "answer_must_contain": [
+      "03:30",
+      "6400",
+      "age-x25519"
+    ],
+    "answer_must_not_contain": []
+  },
+  {
+    "qid": "PKB-32",
+    "category": "bilingual_code",
+    "question": "NAS 备份脚本里超过多大体积的文件会被自动跳过，另外跳过哪几种后缀名？",
+    "gold_doc": "configs/nas_backup.py",
+    "gold_anchor": "2048.0",
+    "answer_must_contain": [
+      "2048",
+      ".iso"
+    ],
+    "answer_must_not_contain": []
+  },
+  {
+    "qid": "PKB-35",
+    "category": "bilingual_code",
+    "question": "家庭实验室告警策略的夜间免打扰时段是几点到几点，飞书机器人的告警去重窗口是多少分钟？",
+    "gold_doc": "configs/alert_policy.yaml",
+    "gold_anchor": "23:15",
+    "answer_must_contain": [
+      "23:15",
+      "07:45",
+      "25"
+    ],
+    "answer_must_not_contain": []
+  },
+  {
+    "qid": "PKB-36",
+    "category": "bilingual_code",
+    "question": "告警策略里磁盘使用率达到百分之多少会发 CRITICAL，对应的排障手册（runbook）让先清理哪个目录？",
+    "gold_doc": "configs/alert_policy.yaml",
+    "gold_anchor": "docker_builds",
+    "answer_must_contain": [
+      "88",
+      "/var/cache/docker_builds"
+    ],
+    "answer_must_not_contain": []
+  },
+  {
+    "qid": "PKB-37",
+    "category": "bilingual_code",
+    "question": "NAS 硬盘温度告警阈值是多少度，手册建议把机箱风扇曲线调成什么模式？",
+    "gold_doc": "configs/alert_policy.yaml",
+    "gold_anchor": "mode-turbo",
+    "answer_must_contain": [
+      "46",
+      "mode-turbo"
+    ],
+    "answer_must_not_contain": []
+  },
+  {
+    "qid": "PKB-40",
+    "category": "bilingual_code",
+    "question": "下一次技术读书会定在哪天几点，由谁主讲什么题目？",
+    "gold_doc": "meetings/2026-12-03_study_club.md",
+    "gold_anchor": "2026-12-28",
+    "answer_must_contain": [
+      "2026-12-28",
+      "20:30",
+      "苏念"
+    ],
+    "answer_must_not_contain": []
+  },
+  {
+    "qid": "PKB-42",
+    "category": "structured_table",
+    "question": "今年买 PyCharm 年度续费花了多少人民币，这笔消费可以报销吗？",
+    "gold_doc": "finance_assets/2026_expenses.csv",
+    "gold_anchor": "728",
+    "answer_must_contain": [
+      "728",
+      "JetBrains"
+    ],
+    "answer_must_not_contain": []
+  },
+  {
+    "qid": "PKB-43",
+    "category": "structured_table",
+    "question": "10 月份去杭州技术交流的往返机票多少钱，哪家航司？",
+    "gold_doc": "finance_assets/2026_expenses.csv",
+    "gold_anchor": "1640",
+    "answer_must_contain": [
+      "1640",
+      "南方航空"
+    ],
+    "answer_must_not_contain": []
+  },
+  {
+    "qid": "PKB-45",
+    "category": "structured_table",
+    "question": "厨房里跑 Saffron 助手的树莓派 5（DEV-04）内网 IP 和功耗是多少瓦？",
+    "gold_doc": "finance_assets/home_devices.csv",
+    "gold_anchor": "192.168.50.35",
+    "answer_must_contain": [
+      "192.168.50.35",
+      "7"
+    ],
+    "answer_must_not_contain": []
+  },
+  {
+    "qid": "PKB-46",
+    "category": "structured_table",
+    "question": "订阅清单里，1Password 家庭版一年多少钱，每年几月几日续费？",
+    "gold_doc": "finance_assets/subscriptions.csv",
+    "gold_anchor": "420",
+    "answer_must_contain": [
+      "420",
+      "8月19日"
+    ],
+    "answer_must_not_contain": []
+  },
+  {
+    "qid": "PKB-47",
+    "category": "structured_table",
+    "question": "目前订阅列表里哪两个服务已经取消（cancelled）或暂停（paused）了？",
+    "gold_doc": "finance_assets/subscriptions.csv",
+    "gold_anchor": "Readwise",
+    "answer_must_contain": [
+      "Notion",
+      "Readwise"
+    ],
+    "answer_must_not_contain": []
+  },
+  {
+    "qid": "PKB-50",
+    "category": "structured_table",
+    "question": "储能逆变器网关（DEV-06）的内网 IP 和 MAC 后缀各是什么？",
+    "gold_doc": "finance_assets/home_devices.csv",
+    "gold_anchor": "192.168.50.58",
+    "answer_must_contain": [
+      "192.168.50.58",
+      "F4:6A"
+    ],
+    "answer_must_not_contain": []
+  }
+]

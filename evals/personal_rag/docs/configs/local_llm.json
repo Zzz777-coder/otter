@@ -1,0 +1,27 @@
+{
+  "runtime": "ollama-local",
+  "host": "http://127.0.0.1:11434",
+  "hardware_guard": {
+    "max_vram_gb": 24,
+    "unload_on_battery": true
+  },
+  "profiles": {
+    "fast_chat": {
+      "model": "qwen2.5:7b-instruct",
+      "num_ctx": 8192,
+      "keep_alive": "15m",
+      "temperature": 0.3
+    },
+    "nightly_summary": {
+      "model": "qwen2.5:14b-instruct",
+      "num_ctx": 16384,
+      "keep_alive": "5m",
+      "temperature": 0.15
+    },
+    "embedding_primary": {
+      "model": "bge-m3",
+      "batch_size": 32,
+      "timeout_sec": 120
+    }
+  }
+}

@@ -1,0 +1,33 @@
+# Home lab alert routing, silencing and runbook mapping
+global:
+  timezone: "Asia/Shanghai"
+  eval_interval_sec: 30
+  quiet_hours_start: "23:15"
+  quiet_hours_end: "07:45"
+  suppress_non_critical_in_quiet: true
+channels:
+  feishu_bot:
+    enabled: true
+    min_severity: "WARNING"
+    dedup_window_min: 25
+    timeout_sec: 8
+  sms_gateway:
+    enabled: true
+    min_severity: "CRITICAL"
+    max_per_hour: 3
+rules:
+  - name: "cpu_sustained_high"
+    metric: "cpu_load_5m"
+    threshold: 85
+    severity: "WARNING"
+    runbook: "Inspect top processes and check runaway indexing jobs"
+  - name: "disk_almost_full"
+    metric: "disk_used_pct"
+    threshold: 88
+    severity: "CRITICAL"
+    runbook: "Clean /var/cache/docker_builds first"
+  - name: "nas_drive_temp_high"
+    metric: "hdd_temp_celsius"
+    threshold: 46
+    severity: "WARNING"
+    runbook: "Increase chassis fan curve to mode-turbo"

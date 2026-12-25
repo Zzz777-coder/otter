@@ -201,8 +201,10 @@ class FileMemoryStore:
         # 分词 OR + bm25 排序——此前"DeepSeek 配置 key"因顺序/连续性不同整串
         # 匹配不到;≥3 字符的词各自 trigram 命中,按相关度取 TOP。
         if self._fts is not None and len(q) >= 3:
-            tokens = [t for t in re.split(r"[\s,，。;；、]+", q) if len(t) >= 3]
-            match = " OR ".join(f'"{t}"' for t in tokens) or f'"{q}"'
+            # 2026-12-25 修:补全中文问叹号切词并转义双引号,防止含引号查询触发 FTS5 语法错误
+            tokens = [t for t in re.split(r"[\s,，。;；、！？!?:：]+", q) if len(t) >= 3]
+            esc = lambda s: '"' + s.replace('"', '""') + '"'
+            match = " OR ".join(esc(t) for t in tokens) or esc(q)
             try:
                 cur = self._fts.execute(
                     "SELECT id FROM mem WHERE mem MATCH ? ORDER BY bm25(mem) LIMIT ?",
@@ -223,8 +225,9 @@ class FileMemoryStore:
 
 def recall_query(user_message: str, recent_users: list[str], objective: str) -> str:
     """纯确定性拼装(不调模型):当前+近3条用户消息+会话目标,≤1600 字符。"""
-    parts = [user_message] + recent_users[-3:] + ([objective] if objective else [])
-    return "".join(parts)[:1600]
+    # 2026-12-25 修:用空格拼接各段(原 "".join 无分隔粘连导致词法切词把多条消息黏成一整串)
+    parts = [p.strip() for p in ([user_message] + recent_users[-3:] + ([objective] if objective else [])) if p and p.strip()]
+    return " ".join(parts)[:1600]
 
 
 def reflection_should_run(user_message: str, recalled: bool) -> bool:

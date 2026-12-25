@@ -1,0 +1,27 @@
+{
+  "passed": 5,
+  "total": 5,
+  "gate": "APPROVED",
+  "probes": {
+    "P1_zombie_chunk_cleanup": {
+      "pass": true,
+      "detail": "PASS: 删除文件后僵尸分片已同步清理"
+    },
+    "P2_stale_half_ingest_recovery": {
+      "pass": true,
+      "detail": "PASS: 临时降级纯词法入库后恢复向量自动补全成功"
+    },
+    "P3_same_dim_model_switch_rebuild": {
+      "pass": true,
+      "detail": "PASS: 同维度切换模型触发重建，向量空间一致"
+    },
+    "P4_over_60_files_no_silent_drop": {
+      "pass": true,
+      "detail": "PASS: 超 60 文件目录完整扫描未丢文件"
+    },
+    "P5_symlink_path_no_crash": {
+      "pass": true,
+      "detail": "PASS: 软链接目录正常检索不崩溃"
+    }
+  }
+}

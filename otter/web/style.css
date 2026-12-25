@@ -404,7 +404,7 @@ body {
    只有 display:flex 无方向(默认 row),标题行被压成窄条贴最左边缘(用户看到
    "技能两个字在最左边");上一轮只补了容器滚动规则没查到页面级方向。新页面
    接入清单:DOM 结构/容器 flex/本条列方向,三样都要抄齐 */
-#page-memory, #page-artifacts, #page-skills { flex-direction: column; min-height: 0; }
+#page-memory, #page-artifacts, #page-skills, #page-settings { flex-direction: column; min-height: 0; }
 #memSearch, #artSearch { flex: none; margin: 8px 0 4px; padding: 7px 12px; border: 1px solid var(--border);
   border-radius: 8px; background: var(--bg-input); font-size: 12px; color: var(--text); outline: none; }
 #memSearch:focus, #artSearch:focus { border-color: var(--accent); }
@@ -651,3 +651,25 @@ body, .bubble, .body, .meta, .panel, #convList { -webkit-user-select: text; user
 
 /* 2026-09-29 一次回复一个头像:同一 assistant 块内的多段正文(工具轮间隔)段间距 */
 .md-chunk + .md-chunk { margin-top: 12px; }
+
+/* 2026-12-22 设置页新增:外部评测任务写入桌面版开关卡片(复用主题色与边框体系) */
+.eval-pref-card {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  padding: 14px 16px; margin-bottom: 14px; flex: none;
+  background: var(--bg-input); border: 1px solid var(--border); border-radius: 10px;
+}
+.eval-pref-info { display: flex; flex-direction: column; gap: 4px; }
+.eval-pref-title { font-size: 13.5px; font-weight: 600; color: var(--text); }
+.eval-pref-desc { font-size: 12px; color: var(--muted); line-height: 1.5; }
+.eval-switch { position: relative; display: inline-block; width: 42px; height: 24px; flex: none; cursor: pointer; }
+.eval-switch input { opacity: 0; width: 0; height: 0; }
+.eval-slider {
+  position: absolute; inset: 0; background: var(--border-strong);
+  border-radius: 24px; transition: background 160ms ease;
+}
+.eval-slider::before {
+  content: ""; position: absolute; left: 3px; top: 3px; width: 18px; height: 18px;
+  background: #fff; border-radius: 50%; transition: transform 160ms ease;
+}
+.eval-switch input:checked + .eval-slider { background: var(--accent); }
+.eval-switch input:checked + .eval-slider::before { transform: translateX(18px); }

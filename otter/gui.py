@@ -35,7 +35,33 @@ WEB_DIR = Path(__file__).parent / "web"
 # 2026-09-23 深夜教训:WKWebView 对 file:// 的 **index.html 本体**也缓存——子资源的
 # ?v= 再怎么 bump,入口页不变就整套旧资源照常服务(用户看到"界面没变")。修法:
 # 窗口 URL 自带构建戳,每次改 web/ 时与 index.html 内 ?v= 一起同步 bump 这里。
-WEB_BUILD = "compactfix1"  # compactfix1:压缩卡回放+run级去重+收尾补发(2026-11-03;戳换全新串防 WKWebView 缓存旧前端;index.html ?v= 同步)
+WEB_BUILD = "evaltoggle1"  # 2026-12-22:设置页新增外部评测写入桌面版开关(同步 bump 防 WKWebView 缓存旧前端)
+
+
+def _eval_prefs_path() -> Path:
+    """2026-12-22 新增:外部评测偏好持久化文件路径(~/.otter/eval_prefs.json)。"""
+    return Path.home() / ".otter" / "eval_prefs.json"
+
+
+def _read_eval_prefs() -> dict:
+    """2026-12-22 新增:读取外部评测记录开关(坏文件/缺失时安全回退默认关闭)。"""
+    p = _eval_prefs_path()
+    if not p.is_file():
+        return {"record_eval_to_gui": False}
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+        return {"record_eval_to_gui": bool(data.get("record_eval_to_gui", False))}
+    except (OSError, json.JSONDecodeError, TypeError):
+        return {"record_eval_to_gui": False}
+
+
+def _write_eval_prefs(record_eval_to_gui: bool) -> dict:
+    """2026-12-22 新增:将设置页开关状态持久化到 ~/.otter/eval_prefs.json。"""
+    p = _eval_prefs_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    payload = {"record_eval_to_gui": bool(record_eval_to_gui)}
+    p.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return payload
 
 
 class DiffGateSession:
@@ -710,7 +736,16 @@ class OtterWebGui:
                 缺预览字段时(如 CLI 场景生成的旧事件),前端点击时经此补拉"""
                 return gui._artifact_preview(path)
 
+            def get_eval_prefs(self):
+                """2026-12-22 新增:返回外部评测记录开关状态(供设置页初始化)。"""
+                return _read_eval_prefs()
+
+            def set_eval_record_gui(self, enabled: bool):
+                """2026-12-22 新增:设置页切换外部评测写入桌面版开关并持久化到磁盘。"""
+                return _write_eval_prefs(bool(enabled))
+
             def get_settings(self):
+                eval_on = _read_eval_prefs().get("record_eval_to_gui", False)
                 return (
                     f"otter v{__version__} — GUI v7(HTML 渲染)\n"
                     f"{'─' * 46}\n"
@@ -719,7 +754,8 @@ class OtterWebGui:
                     f"最大步数   {gui.config.max_steps}\n"
                     f"工作区     {Path.cwd()}\n"
                     f"查看       {gui.view_root}\n"  # 2026-09-24 最近工作区:当前查看根(≠工作区=跨区查看历史)
-                    f"事件库     {gui.db_path}\n\n"
+                    f"事件库     {gui.db_path}\n"
+                    f"评测入库   {'已开启（写独立工作区，关长期记忆）' if eval_on else '已关闭（临时目录隔离不留痕）'}\n\n"
                     f"v7(2026-09-22):pywebview + 自写 HTML/CSS;\n"
                     f"图标 lucide(ISC)内联。实现代码全部自写。"
                 )

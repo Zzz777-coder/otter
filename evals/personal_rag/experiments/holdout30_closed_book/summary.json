@@ -1,0 +1,12 @@
+{
+  "mode": "closed_book",
+  "split": "holdout_30",
+  "n": 30,
+  "docs_sha256": "dfbe91f513dc04bbb86041eb62d1676b2ac991b2b712c716e51db8b8b479ef5e",
+  "split_sha256": "0d0e1013dafe103ad92e583dccd2eda6d619cda46592df8762972c7f1924e496",
+  "qa_model": "deepseek-flash",
+  "qa_accuracy": 0.0,
+  "qa_pass_count": 0,
+  "anti_contamination_gate": "PASS",
+  "total_tokens": 6653
+}

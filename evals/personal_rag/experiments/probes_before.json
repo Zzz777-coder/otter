@@ -1,0 +1,27 @@
+{
+  "passed": 0,
+  "total": 5,
+  "gate": "BLOCKED",
+  "probes": {
+    "P1_zombie_chunk_cleanup": {
+      "pass": false,
+      "detail": "FAIL: 已删除文件仍被召回 (['deleted_secret.md#0'])"
+    },
+    "P2_stale_half_ingest_recovery": {
+      "pass": false,
+      "detail": "FAIL: stale() 盲区导致 rag_vec 缺向量永远不补写，语义查询 0 命中"
+    },
+    "P3_same_dim_model_switch_rebuild": {
+      "pass": false,
+      "detail": "FAIL: meta 未记录 model，同维换模型混表导致语义查询失效"
+    },
+    "P4_over_60_files_no_silent_drop": {
+      "pass": false,
+      "detail": "FAIL: 硬编码 [:60] 静默截断，第 66 号文件永久不可检索"
+    },
+    "P5_symlink_path_no_crash": {
+      "pass": false,
+      "detail": "FAIL: 软链接路径抛异常 (ValueError: '/private/var/folders/vt/3n802b6x1fg9zzcn32sklkh40000gn/T/tmpbsgqh7d5/link_docs/doc.md' is not in the subpath of '/private/var/folders/vt/3n802b6x1fg9zzcn32sklkh40000gn/T/tmpbsgqh7d5/real_docs')"
+    }
+  }
+}
