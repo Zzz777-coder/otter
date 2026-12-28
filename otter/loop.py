@@ -515,7 +515,11 @@ class AgentLoop:
         if self.memory_bundle:
             from otter.memory import recall_query
 
-            mem_store, _, _ = self.memory_bundle
+            mem_store, _, mem_ctx = self.memory_bundle
+            # 2026-12-28 修复:将 mem_ctx["reads"] 重置移至 run() 入口而非 run_reflection 前,
+            # 使本 Run 内通过 memory_read 读过的记录能延续到 Run 尾反思的乐观锁校验
+            mem_ctx["reads"] = {}
+            mem_ctx["run_id"] = run_id
             recent_users = [m.content or "" for m in history if m.role == "user"][-3:]
             objective = state.summary.current_objective if state.summary else ""
             q = recall_query(user_message.content or "", recent_users, objective)
@@ -774,8 +778,8 @@ class AgentLoop:
                     from otter.memory_runtime import run_reflection
 
                     mem_store, core, mem_ctx = self.memory_bundle
-                    mem_ctx["reads"] = {}  # 每 Run 重置读取记录(乐观锁的"本 Run"语义)
-                    mem_ctx["run_id"] = run_id
+                    # 2026-12-28:mem_ctx["reads"]/run_id 已在 run() 入口按 Run 重置,此处不再清空,
+                    # 保留本 Run 内 memory_read 形成的乐观锁前置读取记录
                     if reflection_should_run(user_message.content or "", recalled):
                         # v0.3(2026-09-24):反思返回 (note, usage)——usage 进事件供分账;
                         # 反思走 reflection_adapter(便宜模型角色,None=主模型)
