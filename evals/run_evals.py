@@ -40,6 +40,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import re  # 2026-12-28 新增:GAIA 严格词边界与最终结论行提取
 import shutil
 import subprocess
 import sys
@@ -132,14 +133,61 @@ def _event_match(check: dict, events: list[dict]) -> tuple[bool, str]:
 
 
 def _gaia_norm(s: str) -> str:
-    """2026-11-03 GAIA 判卷归一化(官方 normalization 的务实简化版):
-    大小写/首尾空白/尾句点/千分位逗号/连续空白归一——官方 leaderboard 同款
-    宽松子串匹配口径,保证与公开分数可比。"""
-    s = (s or "").strip().lower().rstrip(".").replace(",", "")
+    """2026-11-03 GAIA 判卷归一化(2026-12-28 补充去 Markdown 加粗/反引号):
+    大小写/首尾空白/尾句点/千分位逗号/连续空白归一。"""
+    s = (s or "").strip().lower().replace("**", "").replace("`", "").rstrip(".").replace(",", "")
     words = s.split()
     if words and words[0] in ("the", "a", "an"):  # 首部冠词(官方同款)
         words = words[1:]
     return " ".join(words)
+
+
+# 2026-12-28 修复假阳性误判:显式结论前缀与拒答模式(防止全文子串匹配把拒答/中间步骤数字判对)
+_GAIA_EXPLICIT_RE = re.compile(r"(?:final\s*answer|最终答案|最终回答)\s*[:：]", re.IGNORECASE)
+_GAIA_REFUSAL_RE = re.compile(
+    r"(?:无法确定|无法给出|答案未知|cannot\s+determine|unable\s+to\s+determine)",
+    re.IGNORECASE,
+)
+
+
+def _gaia_extract_conclusion(final_text: str) -> str:
+    """2026-12-28 新增:提取 GAIA 最终结论行(去除尾部反思行与末尾括号补充注释)。"""
+    lines = [
+        ln.strip() for ln in (final_text or "").splitlines()
+        if ln.strip() and not ln.strip().startswith("(反思:")
+    ]
+    if not lines:
+        return ""
+    # 优先取最后一条带显式最终答案前缀的行(兼容答案后附括号补充说明)
+    for ln in reversed(lines):
+        if _GAIA_EXPLICIT_RE.search(ln):
+            return ln
+    # 否则取末尾有效行;若末行是纯括号补充说明且上方还有正文,回退取上一行
+    last = lines[-1]
+    if len(lines) >= 2 and (
+        (last.startswith("(") and last.endswith(")"))
+        or (last.startswith("（") and last.endswith("）"))
+    ):
+        return lines[-2]
+    return last
+
+
+def _gaia_strict_match(want_raw: str, final_text: str) -> tuple[bool, str]:
+    """2026-12-28 修复:GAIA 严格结论行 + 词边界判分。
+    原 want in got 全文子串匹配在 165 题审计中暴露 19 题假阳性(含 5 题拒答与多题短数字
+    误命中如 '60' 命中 '560'、'4' 命中 '14'),现改为仅核对最终结论行并加字母数字词边界。"""
+    want = _gaia_norm(want_raw)
+    conclusion = _gaia_extract_conclusion(final_text)
+    if not want or not conclusion:
+        return False, f"最终结论为空或未含归一化答案 {want!r}"
+    if _GAIA_REFUSAL_RE.search(conclusion):
+        return False, f"最终结论为拒答/无法确定(期望 {want!r})"
+    got = _gaia_norm(conclusion)
+    left = r"(?<![a-z0-9])" if want[0].isalnum() else ""
+    right = r"(?![a-z0-9])" if want[-1].isalnum() else ""
+    if re.search(left + re.escape(want) + right, got):
+        return True, ""
+    return False, f"最终结论行未严格命中归一化答案 {want!r}(结论:{conclusion[:80]!r})"
 
 
 def _shell_check_cmd(cmd: str, cwd: Path | None, timeout: float) -> tuple[int, str]:
@@ -217,11 +265,8 @@ def run_check(check: dict, ws: Path, final_text: str,
         want = out.strip()
         return bool(want) and want in (final_text or ""), f"最终回答未包含 {want!r}"
     if t == "gaia_answer":
-        # 2026-11-03 GAIA 基准判卷:归一化后标准答案须含入最终回答(官方宽松
-        # 子串匹配——agent 回答是自然句,答案嵌在句中;非全等)
-        want = _gaia_norm(str(check["answer"]))
-        got = _gaia_norm(final_text or "")
-        return want in got, f"最终回答未含归一化答案 {want!r}"
+        # 2026-12-28 修复:改为最终结论行 + 词边界严格判分,杜绝短数字/拒答假阳性误判
+        return _gaia_strict_match(str(check["answer"]), final_text or "")
     if t == "event_exists":
         # events 表断言(2026-09-29 评估③):如子代理 dispatch 是否真的发生
         hit, desc = _event_match(check, events or [])

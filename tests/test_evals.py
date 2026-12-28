@@ -258,3 +258,25 @@ def test_render_report_failure_shows_workspace():
     rec["workspace"] = "/var/folders/xx/otter-eval-bad-task-1"
     txt = ev.render_report([rec], "m", 1.0, None)
     assert "otter-eval-bad-task-1" in txt and "现场" in txt
+
+
+def test_gaia_answer_strict_matching(tmp_path):
+    # 2026-12-28 新增:验证 GAIA 严格结论行+词边界判分,拦截短数字误命中与拒答假阳性
+    chk = lambda ans: {"type": "gaia_answer", "answer": ans}
+    # 正常末行命中(含反思行、加粗、括号补充说明)
+    assert ev.run_check(chk("41"), tmp_path, "过程略\n\n**41**\n(反思:none)")[0]
+    assert ev.run_check(
+        chk("563.9"), tmp_path,
+        "过程略\n\n**最终答案:x ≈ 563.9**\n\n(补充:若口径变化则不同。)",
+    )[0]
+    # 符号公式答案不被词边界误杀
+    assert ev.run_check(chk("(¬A → B) ↔ (A ∨ ¬B)"), tmp_path, "Final answer: (¬A → B) ↔ (A ∨ ¬B)")[0]
+    # 短数字不得子串误命中更大数字('4' in '14', '60' in '560', '17' in '17000')
+    assert not ev.run_check(chk("4"), tmp_path, "There are 14 items.\n\nFinal answer: 14")[0]
+    assert not ev.run_check(chk("60"), tmp_path, "最终答案:560")[0]
+    assert not ev.run_check(chk("17"), tmp_path, "Rounded:\n\n17000\n(反思:none)")[0]
+    # 中间步骤出现标答但结论行答错或拒答必须判挂
+    assert not ev.run_check(chk("3"), tmp_path, "3 号活塞也会弹出，因此胜率 100%。\n\n**100**\n(反思:none)")[0]
+    assert not ev.run_check(chk("22"), tmp_path, "查 2022 年数据缺失。\n\n**最终答案:无法确定(数据缺失)**")[0]
+    # 词形扩展不误命中('egalitarian' in 'egalitarianism')
+    assert not ev.run_check(chk("egalitarian"), tmp_path, "**Egalitarianism**\n(反思:none)")[0]
